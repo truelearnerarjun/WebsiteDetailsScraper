@@ -63,16 +63,39 @@ document.addEventListener("DOMContentLoaded", () => {
   const countStatusQualified = document.getElementById("count-status-qualified");
   const countStatusRejected = document.getElementById("count-status-rejected");
 
-  // Mobile Action Dock
+  // Mobile Action Dock Elements
   const mobileDock = document.getElementById("mobile-dock");
   const mobileDockCsvBtn = document.getElementById("mobile-dock-csv-btn");
   const mobileDockSyncBtn = document.getElementById("mobile-dock-sync-btn");
   const mobileDockSyncText = document.getElementById("mobile-dock-sync-text");
+  const mobileDockAddTableBtn = document.getElementById("mobile-dock-add-table-btn");
+  const mobileDockAddTableText = document.getElementById("mobile-dock-add-table-text");
+  const mobileDockCustomLeadBtn = document.getElementById("mobile-dock-custom-lead-btn");
+  const mobileDockTableHubBtn = document.getElementById("mobile-dock-table-hub-btn");
+  const mobileDockTableHubText = document.getElementById("mobile-dock-table-hub-text");
+
+  // Single Table & Views Hub Modal Elements
+  const tableHubModal = document.getElementById("table-hub-modal");
+  const closeTableHubBtn = document.getElementById("close-table-hub-btn");
+  const hubSwitchTableBtn = document.getElementById("hub-switch-table-btn");
+  const hubSwitchCardsBtn = document.getElementById("hub-switch-cards-btn");
+  const hubCreateTableBtn = document.getElementById("hub-create-table-btn");
+  const hubSavedTablesList = document.getElementById("hub-saved-tables-list");
+  const hubSavedTablesCount = document.getElementById("hub-saved-tables-count");
+  const hubLoadAllBtn = document.getElementById("hub-load-all-btn");
+  const hubExportCsvBtn = document.getElementById("hub-export-csv-btn");
+
+  // Legacy aliases
   const mobileDockAddBtn = document.getElementById("mobile-dock-add-btn");
   const mobileDockTablesBtn = document.getElementById("mobile-dock-tables-btn");
+  const mobileDockTableBtn = document.getElementById("mobile-dock-table-btn");
+  const mobileDockCardsBtn = document.getElementById("mobile-dock-cards-btn");
   const mobileDockViewBtn = document.getElementById("mobile-dock-view-btn");
   const mobileDockViewIcon = document.getElementById("mobile-dock-view-icon");
   const mobileDockViewText = document.getElementById("mobile-dock-view-text");
+  const savedTablesBackdrop = document.getElementById("saved-tables-backdrop");
+  const closeSavedTablesBtn = document.getElementById("close-saved-tables-btn");
+  const addLeadSwitchTableCb = document.getElementById("add-lead-switch-table");
 
   // Top Navbar Save Button & Realtime Sync Indicator
   const navSaveBtn = document.getElementById("nav-save-btn");
@@ -265,38 +288,115 @@ document.addEventListener("DOMContentLoaded", () => {
     });
   }
 
-  // View switcher (Table / Cards)
+  // View switcher (Table / Cards) with immediate rendering and persistent state
   function setView(view) {
-    if (view === "cards") {
-      viewCardsBtn.classList.add("active");
-      viewTableBtn.classList.remove("active");
-      cardsContainer.classList.remove("hidden");
-      tableWrapper.classList.add("hidden");
+    const isTable = view === "table";
+
+    // Update desktop view switcher active states
+    if (viewTableBtn) viewTableBtn.classList.toggle("active", isTable);
+    if (viewCardsBtn) viewCardsBtn.classList.toggle("active", !isTable);
+
+    // Update Hub Modal view switcher active states
+    if (hubSwitchTableBtn) hubSwitchTableBtn.classList.toggle("active", isTable);
+    if (hubSwitchCardsBtn) hubSwitchCardsBtn.classList.toggle("active", !isTable);
+
+    // Update mobile dock buttons active states
+    if (mobileDockTableBtn) mobileDockTableBtn.classList.toggle("active", isTable);
+    if (mobileDockCardsBtn) mobileDockCardsBtn.classList.toggle("active", !isTable);
+    if (mobileDockTableHubBtn) mobileDockTableHubBtn.classList.toggle("table-active", isTable);
+
+    if (isTable) {
+      if (tableWrapper) tableWrapper.classList.remove("hidden");
+      if (cardsContainer) cardsContainer.classList.add("hidden");
+      if (mobileDockViewText) mobileDockViewText.textContent = "Cards";
+      if (mobileDockViewIcon) mobileDockViewIcon.textContent = "🗂️";
+      if (mobileDockViewBtn) {
+        mobileDockViewBtn.classList.add("table-active");
+        mobileDockViewBtn.title = "Currently in Table View. Tap to switch to Cards View";
+      }
+    } else {
+      if (cardsContainer) cardsContainer.classList.remove("hidden");
+      if (tableWrapper) tableWrapper.classList.add("hidden");
       if (mobileDockViewText) mobileDockViewText.textContent = "Table";
       if (mobileDockViewIcon) mobileDockViewIcon.textContent = "📋";
-    } else {
-      viewTableBtn.classList.add("active");
-      viewCardsBtn.classList.remove("active");
-      tableWrapper.classList.remove("hidden");
-      cardsContainer.classList.add("hidden");
-      if (mobileDockViewText) mobileDockViewText.textContent = "Cards";
-      if (mobileDockViewIcon) mobileDockViewIcon.textContent = "📱";
+      if (mobileDockViewBtn) {
+        mobileDockViewBtn.classList.remove("table-active");
+        mobileDockViewBtn.title = "Currently in Cards View. Tap to switch to Table View";
+      }
+    }
+
+    try {
+      localStorage.setItem("places_active_view", isTable ? "table" : "cards");
+    } catch (e) {}
+
+    // Immediately render the view records if leads exist
+    if (currentLeads && currentLeads.length > 0) {
+      if (resultsPanel) resultsPanel.classList.remove("hidden");
+      if (emptyState) emptyState.classList.add("hidden");
+      const displayed = getDisplayedLeads();
+      if (isTable) {
+        renderTable(displayed);
+      } else {
+        renderCards(displayed);
+      }
     }
   }
 
-  viewTableBtn.addEventListener("click", () => setView("table"));
-  viewCardsBtn.addEventListener("click", () => setView("cards"));
-
-  if (mobileDockViewBtn) {
-    mobileDockViewBtn.addEventListener("click", () => {
-      const isCards = viewCardsBtn.classList.contains("active");
-      setView(isCards ? "table" : "cards");
+  if (viewTableBtn) {
+    viewTableBtn.addEventListener("click", () => {
+      setView("table");
+      if (tableWrapper && currentLeads && currentLeads.length > 0) {
+        tableWrapper.scrollIntoView({ behavior: "smooth", block: "nearest" });
+      }
     });
   }
 
-  // Default to cards view on mobile screens (<= 768px)
-  if (window.innerWidth <= 768) {
+  if (viewCardsBtn) {
+    viewCardsBtn.addEventListener("click", () => {
+      setView("cards");
+      if (cardsContainer && currentLeads && currentLeads.length > 0) {
+        cardsContainer.scrollIntoView({ behavior: "smooth", block: "nearest" });
+      }
+    });
+  }
+
+  if (mobileDockTableBtn) {
+    mobileDockTableBtn.addEventListener("click", () => {
+      setView("table");
+      if (tableWrapper && currentLeads && currentLeads.length > 0) {
+        tableWrapper.scrollIntoView({ behavior: "smooth", block: "nearest" });
+      } else if (!currentLeads || currentLeads.length === 0) {
+        toggleSavedTablesMenu(true);
+      }
+    });
+  }
+
+  if (mobileDockCardsBtn) {
+    mobileDockCardsBtn.addEventListener("click", () => {
+      setView("cards");
+      if (cardsContainer && currentLeads && currentLeads.length > 0) {
+        cardsContainer.scrollIntoView({ behavior: "smooth", block: "nearest" });
+      } else if (!currentLeads || currentLeads.length === 0) {
+        toggleSavedTablesMenu(true);
+      }
+    });
+  }
+
+  if (mobileDockViewBtn) {
+    mobileDockViewBtn.addEventListener("click", () => {
+      const isTable = viewTableBtn && viewTableBtn.classList.contains("active");
+      setView(isTable ? "cards" : "table");
+    });
+  }
+
+  // Restore preferred view or default to cards on mobile
+  const storedView = localStorage.getItem("places_active_view");
+  if (storedView) {
+    setView(storedView);
+  } else if (window.innerWidth <= 768) {
     setView("cards");
+  } else {
+    setView("table");
   }
 
   // Toast notification
@@ -471,11 +571,38 @@ document.addEventListener("DOMContentLoaded", () => {
 
   if (navSaveBtn) navSaveBtn.addEventListener("click", saveCurrentLeadsToSupabase);
   if (mobileDockSyncBtn) mobileDockSyncBtn.addEventListener("click", saveCurrentLeadsToSupabase);
-  if (mobileDockAddBtn) mobileDockAddBtn.addEventListener("click", () => openAddLeadModal());
-  if (mobileDockTablesBtn) {
-    mobileDockTablesBtn.addEventListener("click", () => {
-      if (savedTablesBtn) savedTablesBtn.click();
+
+  // Dedicated "Custom Lead" Button in dock (creates brand new lead)
+  if (mobileDockCustomLeadBtn) {
+    mobileDockCustomLeadBtn.addEventListener("click", () => openAddLeadModal());
+  }
+  if (mobileDockAddBtn) {
+    mobileDockAddBtn.addEventListener("click", () => openAddLeadModal());
+  }
+
+  // Dynamic "Add to Table" Button in dock (assigns selected leads to table)
+  if (mobileDockAddTableBtn) {
+    mobileDockAddTableBtn.addEventListener("click", () => {
+      const selected = getSelectedLeads();
+      if (selected.length > 0) {
+        openAddToTableModal(selected);
+      } else {
+        showToast("Please select at least one lead first.");
+      }
     });
+  }
+
+  // Single "Table" Button in dock: Opens Table & Views Hub popup
+  if (mobileDockTableHubBtn) {
+    mobileDockTableHubBtn.addEventListener("click", () => {
+      openTableHubModal();
+    });
+  }
+  if (mobileDockTablesBtn) {
+    mobileDockTablesBtn.addEventListener("click", () => openTableHubModal());
+  }
+  if (mobileDockTableBtn) {
+    mobileDockTableBtn.addEventListener("click", () => openTableHubModal());
   }
 
   // Rating filter segmented control (Any / Under < / Over ≥ / Custom threshold)
@@ -737,7 +864,6 @@ document.addEventListener("DOMContentLoaded", () => {
     if (!leads || leads.length === 0) {
       resultsPanel.classList.add("hidden");
       emptyState.classList.remove("hidden");
-      if (mobileDock) mobileDock.classList.add("hidden");
       return;
     }
 
@@ -746,7 +872,6 @@ document.addEventListener("DOMContentLoaded", () => {
 
     resultsPanel.classList.remove("hidden");
     emptyState.classList.add("hidden");
-    if (mobileDock) mobileDock.classList.remove("hidden");
 
     let emailCount = 0;
     let phoneCount = 0;
@@ -905,6 +1030,16 @@ document.addEventListener("DOMContentLoaded", () => {
         addToTableBtn.classList.add("hidden");
       }
     }
+
+    // 8. Update Mobile Dock Add-to-Table button
+    if (mobileDockAddTableBtn) {
+      if (selCount > 0) {
+        mobileDockAddTableBtn.classList.remove("hidden");
+        if (mobileDockAddTableText) mobileDockAddTableText.textContent = `Add to Table (${selCount})`;
+      } else {
+        mobileDockAddTableBtn.classList.add("hidden");
+      }
+    }
   }
 
   function renderLeadView() {
@@ -993,7 +1128,7 @@ document.addEventListener("DOMContentLoaded", () => {
         <!-- Business Name & Category -->
         <td>
           <div class="business-col">
-            <div class="business-name">${escapeHtml(lead.business_name || "Unknown")}</div>
+            <div class="business-name" title="${escapeHtml(lead.business_name || '')}">${escapeHtml(lead.business_name || "Unknown")}</div>
             ${lead.category ? `<span class="category-tag">${escapeHtml(lead.category)}</span>` : ""}
           </div>
         </td>
@@ -1275,7 +1410,7 @@ document.addEventListener("DOMContentLoaded", () => {
           }
         </div>
 
-        <!-- Mobile Touch Target Actions Grid -->
+        <!-- Mobile Touch Target Actions Grid (Fully visible 2-column layout + full width delete) -->
         <div class="mobile-action-grid">
           ${hasValidPhone ? `
             <a href="tel:${escapeHtml(firstPhone)}" class="mobile-action-btn call-btn" title="Call directly">
@@ -1284,42 +1419,42 @@ document.addEventListener("DOMContentLoaded", () => {
             <a href="https://wa.me/${escapeHtml(waDigits)}" target="_blank" rel="noopener" class="mobile-action-btn whatsapp-btn" title="Chat on WhatsApp">
               <span>💬</span> <span>WhatsApp</span>
             </a>` : `
-            <button type="button" class="mobile-action-btn" disabled style="opacity: 0.4;">
-              <span>📞</span> <span>No phone</span>
+            <button type="button" class="mobile-action-btn disabled-btn" disabled title="No phone available">
+              <span>📞</span> <span>No Phone</span>
             </button>
-            <button type="button" class="mobile-action-btn" disabled style="opacity: 0.4;">
+            <button type="button" class="mobile-action-btn disabled-btn" disabled title="No phone for WhatsApp">
               <span>💬</span> <span>WhatsApp</span>
+            </button>`
+          }
+          ${mapsUrl ? `
+            <a href="${escapeHtml(mapsUrl)}" target="_blank" rel="noopener" class="mobile-action-btn maps-btn" title="Google Maps Directions">
+              <span>📍</span> <span>Maps</span>
+            </a>` : `
+            <button type="button" class="mobile-action-btn disabled-btn" disabled title="No address for Maps">
+              <span>📍</span> <span>No Map</span>
             </button>`
           }
           ${lead.email ? `
             <a href="mailto:${escapeHtml(lead.email.split(';')[0].trim())}" class="mobile-action-btn email-btn" title="Send Email">
               <span>✉️</span> <span>Email</span>
-            </a>` : (mapsUrl ? `
-            <a href="${escapeHtml(mapsUrl)}" target="_blank" rel="noopener" class="mobile-action-btn" title="Google Maps Directions">
-              <span>📍</span> <span>Maps</span>
             </a>` : `
-            <button type="button" class="mobile-action-btn" disabled style="opacity: 0.4;">
-              <span>✉️</span> <span>Email</span>
-            </button>`)
-          }
-          ${lead.linkedin ? `
-            <a href="${escapeHtml(lead.linkedin)}" target="_blank" rel="noopener" class="mobile-action-btn linkedin-btn" title="LinkedIn Profile">
-              <span>💼</span> <span>LinkedIn</span>
-            </a>` : ""
+            <button type="button" class="mobile-action-btn disabled-btn" disabled title="No email available">
+              <span>✉️</span> <span>No Email</span>
+            </button>`
           }
           ${lead.website ? `
-            <a href="${escapeHtml(lead.website)}" target="_blank" rel="noopener" class="mobile-action-btn" title="Visit Website">
-              <span>🌐</span> <span>Web</span>
+            <a href="${escapeHtml(lead.website)}" target="_blank" rel="noopener" class="mobile-action-btn website-btn" title="Visit Website">
+              <span>🌐</span> <span>Website</span>
             </a>` : `
-            <button type="button" class="mobile-action-btn" disabled style="opacity: 0.4;">
-              <span>🌐</span> <span>No site</span>
+            <button type="button" class="mobile-action-btn disabled-btn" disabled title="No website available">
+              <span>🌐</span> <span>No Web</span>
             </button>`
           }
           <button type="button" class="mobile-action-btn manage-btn" title="Edit status, notes, tags & owner">
             <span>✏️</span> <span>Manage</span>
           </button>
-          <button type="button" class="mobile-action-btn delete-btn card-delete-btn" title="Delete lead permanently">
-            <span>🗑️</span> <span>Delete</span>
+          <button type="button" class="mobile-action-btn delete-btn card-delete-btn card-delete-full" title="Delete lead permanently">
+            <span>🗑️</span> <span>Delete Lead</span>
           </button>
         </div>
       `;
@@ -1501,9 +1636,6 @@ document.addEventListener("DOMContentLoaded", () => {
   if (mobileDockCsvBtn) {
     mobileDockCsvBtn.addEventListener("click", () => downloadCsvBtn.click());
   }
-  if (mobileDockSyncBtn) {
-    mobileDockSyncBtn.addEventListener("click", () => saveSupabaseBtn.click());
-  }
 
   // -------------------------------------------------------------
   // Lead Workspace Drawer / Bottom Sheet Modal Logic
@@ -1653,6 +1785,12 @@ document.addEventListener("DOMContentLoaded", () => {
     if (e.key === "Escape") {
       if (leadWorkspaceModal && !leadWorkspaceModal.classList.contains("hidden")) {
         closeWorkspaceModal();
+      }
+      if (tableHubModal && !tableHubModal.classList.contains("hidden")) {
+        closeTableHubModal();
+      }
+      if (addToTableModal && !addToTableModal.classList.contains("hidden")) {
+        closeAddToTableModal();
       }
       if (supabaseModal && !supabaseModal.classList.contains("hidden")) {
         closeSupabaseModal();
@@ -1915,9 +2053,13 @@ document.addEventListener("DOMContentLoaded", () => {
     });
   });
 
+  let isSubmittingLead = false;
+
   if (addLeadForm) {
     addLeadForm.addEventListener("submit", async (e) => {
       e.preventDefault();
+      if (isSubmittingLead) return; // Prevent duplicate rapid clicks
+
       const bName = addLeadNameInput ? addLeadNameInput.value.trim() : "";
       if (!bName) {
         showToast("Business name is required");
@@ -1958,7 +2100,11 @@ document.addEventListener("DOMContentLoaded", () => {
       };
 
       const submitBtn = document.getElementById("submit-add-lead-btn");
-      if (submitBtn) submitBtn.disabled = true;
+      if (submitBtn) {
+        submitBtn.disabled = true;
+        submitBtn.innerHTML = '<span>⏳ Saving...</span>';
+      }
+      isSubmittingLead = true;
 
       try {
         const resp = await fetch("/api/leads/add", {
@@ -1970,8 +2116,24 @@ document.addEventListener("DOMContentLoaded", () => {
             table: currentSupabaseTable || undefined,
           }),
         });
+
+        if (!resp.ok) {
+          let errDetail = `Status ${resp.status}`;
+          try {
+            const errJson = await resp.json();
+            if (errJson && errJson.error) errDetail = errJson.error;
+          } catch (_) {}
+          showToast(`Error saving lead: ${errDetail}`);
+          return;
+        }
+
         const res = await resp.json();
-        const createdLead = (res.success && res.lead) ? res.lead : {
+        if (!res.success) {
+          showToast(`Failed to save lead: ${res.error || "Unknown server error"}`);
+          return; // Do NOT show success message if saving fails
+        }
+
+        const createdLead = res.lead || {
           ...leadData,
           identity_key: "lead:" + Date.now(),
           lead_score: (leadData.phone ? 35 : 0) + (leadData.email ? 40 : 0) + (leadData.website ? 25 : 0),
@@ -1980,31 +2142,39 @@ document.addEventListener("DOMContentLoaded", () => {
           search_rank: "#Custom",
         };
 
-        // Update active table / category view
-        currentQuery = targetTable;
-        if (activeTableBadge) activeTableBadge.textContent = targetTable.length > 20 ? targetTable.slice(0, 18) + "…" : targetTable;
-        currentLeads.unshift(createdLead);
-        displayResults(currentLeads);
+        const shouldSwitchToTable = !currentQuery || currentQuery.toLowerCase() === targetTable.toLowerCase() || (addLeadSwitchTableCb ? addLeadSwitchTableCb.checked : true);
+
+        if (shouldSwitchToTable) {
+          const isSameTable = currentQuery && currentQuery.toLowerCase() === targetTable.toLowerCase();
+          currentQuery = targetTable;
+          if (activeTableBadge) {
+            activeTableBadge.textContent = targetTable.length > 20 ? targetTable.slice(0, 18) + "…" : targetTable;
+          }
+          if (queryInput && !targetTable.startsWith("Supabase")) {
+            queryInput.value = targetTable;
+          }
+
+          if (isSameTable && currentLeads) {
+            currentLeads.unshift(createdLead);
+            displayResults(currentLeads);
+          } else {
+            await loadLeadsFromSupabase(targetTable);
+          }
+        }
+
         saveActiveStateToStorage();
         closeAddLeadModal();
-        fetchSavedSearches();
-        showToast(`Place "${bName}" added to table "${targetTable}"!`);
+        await fetchSavedSearches();
+        showToast(`Lead "${bName}" successfully added to table "${targetTable}"!`);
       } catch (err) {
         console.error("Error adding lead:", err);
-        showToast(`Saved place locally`);
-        currentLeads.unshift({
-          ...leadData,
-          identity_key: "lead:" + Date.now(),
-          lead_score: 50,
-          data_confidence: "High",
-          data_sources: "Manual Entry",
-          search_rank: "#Custom",
-        });
-        displayResults(currentLeads);
-        saveActiveStateToStorage();
-        closeAddLeadModal();
+        showToast(`Network error: Could not save lead (${err.message})`);
       } finally {
-        if (submitBtn) submitBtn.disabled = false;
+        isSubmittingLead = false;
+        if (submitBtn) {
+          submitBtn.disabled = false;
+          submitBtn.innerHTML = '<span>💾 Save &amp; Add Lead</span>';
+        }
       }
     });
   }
@@ -2417,13 +2587,14 @@ document.addEventListener("DOMContentLoaded", () => {
 
   // Fetch distinct saved search tables from Supabase (separate categories/searches)
   async function fetchSavedSearches() {
-    if (!savedTablesList) return;
+    if (!savedTablesList && !hubSavedTablesList) return;
     try {
       const res = await fetch(`/api/supabase/searches?table=${encodeURIComponent(currentSupabaseTable)}`);
       const data = await res.json();
       if (res.ok && data.searches) {
         savedSearchesList = data.searches;
         renderSavedTablesMenu();
+        renderHubSavedTables();
         populateSavedTablesDropdowns();
       }
     } catch (err) {
@@ -2526,20 +2697,212 @@ document.addEventListener("DOMContentLoaded", () => {
     });
   }
 
-  // Toggle Saved Tables dropdown menu
-  if (savedTablesBtn && savedTablesMenu) {
+  // Toggle Saved Tables dropdown menu / mobile bottom drawer
+  function toggleSavedTablesMenu(forceOpen = null) {
+    if (!savedTablesMenu) return;
+    const isMobile = window.innerWidth <= 768;
+    const isCurrentlyHidden = savedTablesMenu.classList.contains("hidden");
+    const shouldOpen = forceOpen !== null ? forceOpen : isCurrentlyHidden;
+
+    if (shouldOpen) {
+      savedTablesMenu.classList.remove("hidden");
+      if (savedTablesBackdrop && isMobile) savedTablesBackdrop.classList.remove("hidden");
+      fetchSavedSearches();
+    } else {
+      savedTablesMenu.classList.add("hidden");
+      if (savedTablesBackdrop) savedTablesBackdrop.classList.add("hidden");
+    }
+  }
+
+  if (savedTablesBtn) {
     savedTablesBtn.addEventListener("click", (e) => {
       e.stopPropagation();
-      savedTablesMenu.classList.toggle("hidden");
-      if (!savedTablesMenu.classList.contains("hidden")) {
-        fetchSavedSearches();
-      }
+      toggleSavedTablesMenu();
     });
+  }
 
-    document.addEventListener("click", (e) => {
-      if (!savedTablesMenu.contains(e.target) && !savedTablesBtn.contains(e.target)) {
+  if (closeSavedTablesBtn) {
+    closeSavedTablesBtn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      toggleSavedTablesMenu(false);
+    });
+  }
+
+  if (savedTablesBackdrop) {
+    savedTablesBackdrop.addEventListener("click", () => {
+      toggleSavedTablesMenu(false);
+    });
+  }
+
+  document.addEventListener("click", (e) => {
+    if (savedTablesMenu && !savedTablesMenu.classList.contains("hidden")) {
+      const isMobile = window.innerWidth <= 768;
+      if (!isMobile && !savedTablesMenu.contains(e.target) && (!savedTablesBtn || !savedTablesBtn.contains(e.target))) {
         savedTablesMenu.classList.add("hidden");
       }
+    }
+  });
+
+  // -------------------------------------------------------------
+  // Single Table & Views Hub Modal Logic
+  // -------------------------------------------------------------
+  function openTableHubModal() {
+    if (!tableHubModal) return;
+    tableHubModal.classList.remove("hidden");
+
+    // Sync active view highlights
+    const isTable = viewTableBtn && viewTableBtn.classList.contains("active");
+    if (hubSwitchTableBtn) hubSwitchTableBtn.classList.toggle("active", isTable);
+    if (hubSwitchCardsBtn) hubSwitchCardsBtn.classList.toggle("active", !isTable);
+
+    renderHubSavedTables();
+    fetchSavedSearches();
+  }
+
+  function closeTableHubModal() {
+    if (tableHubModal) tableHubModal.classList.add("hidden");
+  }
+
+  function renderHubSavedTables() {
+    if (!hubSavedTablesList) return;
+    if (hubSavedTablesCount) hubSavedTablesCount.textContent = savedSearchesList.length;
+
+    if (!savedSearchesList || savedSearchesList.length === 0) {
+      hubSavedTablesList.innerHTML = `<div style="text-align: center; color: var(--text-muted); padding: 1.25rem 0.5rem; font-size: 0.8rem;">No saved tables in database yet. Save your first batch!</div>`;
+      return;
+    }
+
+    hubSavedTablesList.innerHTML = "";
+
+    // "View All Leads" entry in Hub
+    const allRow = document.createElement("div");
+    allRow.className = "hub-saved-table-row";
+    allRow.innerHTML = `
+      <span style="font-size: 1rem; line-height: 1;">🌐</span>
+      <span class="hub-table-name">All Leads (${escapeHtml(currentSupabaseTable)})</span>
+      <span class="hub-table-badge">All</span>
+    `;
+    allRow.addEventListener("click", () => {
+      closeTableHubModal();
+      if (activeTableBadge) activeTableBadge.textContent = "All Leads";
+      loadLeadsFromSupabase(null);
+    });
+    hubSavedTablesList.appendChild(allRow);
+
+    savedSearchesList.forEach((search) => {
+      const row = document.createElement("div");
+      const isCurrent = currentQuery && currentQuery.toLowerCase() === search.keyword.toLowerCase();
+      row.className = `hub-saved-table-row ${isCurrent ? 'active' : ''}`;
+      row.title = `Switch to table "${search.keyword}"`;
+
+      row.innerHTML = `
+        <span style="font-size: 1rem; line-height: 1;">📁</span>
+        <span class="hub-table-name">${escapeHtml(search.keyword)}</span>
+        <span class="hub-table-badge">${search.count} place${search.count === 1 ? '' : 's'}</span>
+        <button type="button" class="hub-table-del-btn" title="Delete table '${escapeHtml(search.keyword)}'">🗑️</button>
+      `;
+
+      // Click row to switch to table
+      row.addEventListener("click", (e) => {
+        if (e.target.closest(".hub-table-del-btn")) return;
+        closeTableHubModal();
+        if (activeTableBadge) activeTableBadge.textContent = search.keyword.length > 20 ? search.keyword.slice(0, 18) + "…" : search.keyword;
+        loadLeadsFromSupabase(search.keyword, search.table);
+      });
+
+      // Delete table button handler
+      const delBtn = row.querySelector(".hub-table-del-btn");
+      if (delBtn) {
+        delBtn.addEventListener("click", async (e) => {
+          e.stopPropagation();
+          const ok = await showConfirmDialog({
+            title: `Delete Table: "${search.keyword}"?`,
+            message: `Are you sure you want to permanently delete table "${search.keyword}" and all ${search.count} place(s) in it from Supabase?`,
+            confirmText: "🗑️ Delete Table",
+          });
+          if (!ok) return;
+
+          try {
+            const resp = await fetch("/api/tables/delete", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({
+                keyword: search.keyword,
+                table: currentSupabaseTable || undefined,
+              }),
+            });
+            const res = await resp.json();
+            if (res.success) {
+              showToast(`Table "${search.keyword}" deleted successfully.`);
+              if (currentQuery === search.keyword || (activeTableBadge && activeTableBadge.textContent === search.keyword)) {
+                currentLeads = [];
+                clearActiveStateFromStorage();
+                resultsPanel.classList.add("hidden");
+                emptyState.classList.remove("hidden");
+                if (activeTableBadge) activeTableBadge.textContent = "Saved Tables";
+              }
+              await fetchSavedSearches();
+              renderHubSavedTables();
+            } else {
+              showToast(`Error deleting table: ${res.error || "Unknown"}`);
+            }
+          } catch (err) {
+            showToast("Network error deleting table");
+          }
+        });
+      }
+
+      hubSavedTablesList.appendChild(row);
+    });
+  }
+
+  // Hub Modal Event Handlers
+  if (closeTableHubBtn) closeTableHubBtn.addEventListener("click", closeTableHubModal);
+
+  if (hubSwitchTableBtn) {
+    hubSwitchTableBtn.addEventListener("click", () => {
+      setView("table");
+      closeTableHubModal();
+      if (tableWrapper && currentLeads && currentLeads.length > 0) {
+        tableWrapper.scrollIntoView({ behavior: "smooth", block: "nearest" });
+      }
+    });
+  }
+
+  if (hubSwitchCardsBtn) {
+    hubSwitchCardsBtn.addEventListener("click", () => {
+      setView("cards");
+      closeTableHubModal();
+      if (cardsContainer && currentLeads && currentLeads.length > 0) {
+        cardsContainer.scrollIntoView({ behavior: "smooth", block: "nearest" });
+      }
+    });
+  }
+
+  if (hubCreateTableBtn) {
+    hubCreateTableBtn.addEventListener("click", () => {
+      closeTableHubModal();
+      openNewTableModal();
+    });
+  }
+
+  if (hubLoadAllBtn) {
+    hubLoadAllBtn.addEventListener("click", () => {
+      closeTableHubModal();
+      loadLeadsFromSupabase(null);
+    });
+  }
+
+  if (hubExportCsvBtn) {
+    hubExportCsvBtn.addEventListener("click", () => {
+      closeTableHubModal();
+      downloadCsvBtn.click();
+    });
+  }
+
+  if (tableHubModal) {
+    tableHubModal.addEventListener("click", (e) => {
+      if (e.target === tableHubModal) closeTableHubModal();
     });
   }
 

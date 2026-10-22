@@ -211,7 +211,10 @@
               <div id="saved-tables-menu" class="saved-tables-menu hidden">
                 <div class="menu-header">
                   <span>Saved Search Tables</span>
-                  <span id="saved-tables-count" class="badge">0</span>
+                  <div style="display: flex; align-items: center; gap: 0.5rem;">
+                    <span id="saved-tables-count" class="badge">0</span>
+                    <button type="button" id="close-saved-tables-btn" class="menu-close-btn" aria-label="Close saved tables drawer">✕</button>
+                  </div>
                 </div>
                 <div class="menu-action-bar">
                   <button type="button" id="create-new-table-btn" class="menu-create-table-btn" title="Create a new table/category">
@@ -359,20 +362,20 @@
           <table class="data-table">
             <thead>
               <tr>
-                <th style="width: 36px; text-align: center;"><input type="checkbox" id="select-all-leads-cb" title="Select / deselect all filtered leads"></th>
-                <th style="width: 50px;">Rank</th>
-                <th style="width: 70px;">Score</th>
-                <th style="min-width: 130px;">Workspace Status</th>
-                <th style="min-width: 170px;">Business &amp; Category</th>
-                <th style="width: 110px;">Rating &amp; Reviews</th>
-                <th style="min-width: 130px;">Phone</th>
-                <th style="min-width: 140px;">Email</th>
-                <th style="min-width: 220px;">Notes (Auto-saves to Table)</th>
-                <th style="min-width: 110px;">Owner &amp; Tags</th>
-                <th style="min-width: 170px;">Address</th>
-                <th style="width: 100px;">Hours</th>
-                <th style="width: 110px; text-align: right;">Web / LinkedIn</th>
-                <th style="width: 115px; text-align: center;">Actions</th>
+                <th style="width: 44px; text-align: center;"><input type="checkbox" id="select-all-leads-cb" title="Select / deselect all filtered leads"></th>
+                <th style="width: 55px; text-align: center;">Rank</th>
+                <th style="width: 65px; text-align: center;">Score</th>
+                <th style="width: 140px;">Workspace Status</th>
+                <th style="min-width: 200px; max-width: 280px;">Business &amp; Category</th>
+                <th style="width: 120px;">Rating &amp; Reviews</th>
+                <th style="min-width: 135px; max-width: 165px;">Phone</th>
+                <th style="min-width: 155px; max-width: 220px;">Email</th>
+                <th style="min-width: 230px; max-width: 320px;">Notes (Auto-saves to Table)</th>
+                <th style="min-width: 130px; max-width: 180px;">Owner &amp; Tags</th>
+                <th style="min-width: 190px; max-width: 300px;">Address</th>
+                <th style="width: 105px;">Hours</th>
+                <th style="width: 125px; text-align: right;">Web / LinkedIn</th>
+                <th style="width: 125px; text-align: center;">Actions</th>
               </tr>
             </thead>
             <tbody id="table-body"></tbody>
@@ -414,28 +417,99 @@
       </section>
     </main>
 
-    <!-- Mobile Fixed Bottom Action Dock (appears when results exist on phones) -->
-    <div id="mobile-dock" class="mobile-dock hidden">
+    <!-- Mobile Fixed Bottom Action Dock (always functional with safe insets) -->
+    <div id="mobile-dock" class="mobile-dock">
       <button type="button" id="mobile-dock-sync-btn" class="mobile-dock-btn primary" title="Save Places to Supabase">
         <span class="dock-btn-icon">💾</span>
         <span id="mobile-dock-sync-text">Save DB</span>
       </button>
-      <button type="button" id="mobile-dock-add-btn" class="mobile-dock-btn" title="Add New Place">
-        <span class="dock-btn-icon">➕</span>
-        <span>Add</span>
-      </button>
-      <button type="button" id="mobile-dock-tables-btn" class="mobile-dock-btn" title="Saved Tables">
+
+      <!-- Dynamic Selection Action: Shown when rows are checked -->
+      <button type="button" id="mobile-dock-add-table-btn" class="mobile-dock-btn add-table-dock-btn hidden" title="Add Selected Leads to a Table">
         <span class="dock-btn-icon">📁</span>
-        <span>Tables</span>
+        <span id="mobile-dock-add-table-text">Add to Table</span>
       </button>
-      <button type="button" id="mobile-dock-view-btn" class="mobile-dock-btn" title="Switch Cards / Table View">
-        <span id="mobile-dock-view-icon" class="dock-btn-icon">📋</span>
-        <span id="mobile-dock-view-text">Table</span>
+
+      <!-- Dedicated Custom Lead Button (creates brand new lead from scratch) -->
+      <button type="button" id="mobile-dock-custom-lead-btn" class="mobile-dock-btn" title="Create Custom Lead">
+        <span class="dock-btn-icon">➕</span>
+        <span>Custom Lead</span>
       </button>
-      <button type="button" id="mobile-dock-csv-btn" class="mobile-dock-btn" title="Export CSV">
-        <span class="dock-btn-icon">📥</span>
-        <span>CSV</span>
+
+      <!-- Single Table Button (Opens Table & Views Hub Popup) -->
+      <button type="button" id="mobile-dock-table-hub-btn" class="mobile-dock-btn" title="Tables &amp; Views Hub">
+        <span class="dock-btn-icon">📋</span>
+        <span id="mobile-dock-table-hub-text">Table</span>
       </button>
+
+      <!-- Backward compatibility aliases (hidden) -->
+      <button type="button" id="mobile-dock-add-btn" class="hidden" aria-hidden="true"></button>
+      <button type="button" id="mobile-dock-tables-btn" class="hidden" aria-hidden="true"></button>
+      <button type="button" id="mobile-dock-table-btn" class="hidden" aria-hidden="true"></button>
+      <button type="button" id="mobile-dock-cards-btn" class="hidden" aria-hidden="true"></button>
+      <button type="button" id="mobile-dock-view-btn" class="hidden" aria-hidden="true"></button>
+    </div>
+
+    <!-- Backdrop for mobile saved tables bottom drawer -->
+    <div id="saved-tables-backdrop" class="modal-backdrop hidden" style="z-index: 10000;"></div>
+
+    <!-- Single Table & Views Hub Modal (Popup showing View Switcher + Saved Tables + Table Actions) -->
+    <div id="table-hub-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="table-hub-title" style="z-index: 10005;">
+      <div class="workspace-drawer-card table-hub-card">
+        <div class="drawer-drag-handle"></div>
+        <div class="modal-header">
+          <div class="modal-header-title">
+            <span class="modal-icon">📋</span>
+            <div>
+              <h2 id="table-hub-title">Tables &amp; Views</h2>
+              <div style="font-size: 0.76rem; color: var(--text-muted); margin-top: 2px;">Switch display view, switch tables, or create new table</div>
+            </div>
+          </div>
+          <button type="button" id="close-table-hub-btn" class="modal-close-btn" aria-label="Close dialog">✕</button>
+        </div>
+
+        <div class="modal-body" style="padding: 1rem 1.15rem;">
+          <!-- View Switcher Section -->
+          <div style="margin-bottom: 1.25rem;">
+            <label class="workspace-label" style="margin-bottom: 0.45rem;">Switch View</label>
+            <div class="hub-view-switcher" style="display: grid; grid-template-columns: 1fr 1fr; gap: 0.6rem;">
+              <button type="button" id="hub-switch-table-btn" class="hub-view-btn">
+                <span class="hub-view-icon">📋</span>
+                <span class="hub-view-name">Table View</span>
+                <span class="hub-view-desc">Spreadsheet table with horizontal scroll</span>
+              </button>
+              <button type="button" id="hub-switch-cards-btn" class="hub-view-btn active">
+                <span class="hub-view-icon">🗂️</span>
+                <span class="hub-view-name">Cards View</span>
+                <span class="hub-view-desc">Mobile touch cards &amp; pipeline</span>
+              </button>
+            </div>
+          </div>
+
+          <!-- Saved Tables List Section -->
+          <div style="margin-bottom: 1.25rem;">
+            <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 0.5rem;">
+              <label class="workspace-label" style="margin-bottom: 0;">Saved Tables in Database (<span id="hub-saved-tables-count">0</span>)</label>
+              <button type="button" id="hub-create-table-btn" class="secondary-btn" style="font-size: 0.74rem; padding: 0.25rem 0.6rem; min-height: 28px; border-color: rgba(56, 189, 248, 0.4); color: var(--accent-cyan, #38bdf8);">
+                ➕ New Table
+              </button>
+            </div>
+            <div id="hub-saved-tables-list" class="hub-saved-tables-list" style="max-height: 240px; overflow-y: auto; display: flex; flex-direction: column; gap: 0.4rem;">
+              <!-- Populated dynamically via JS -->
+            </div>
+          </div>
+
+          <!-- Table Actions Quick Links -->
+          <div style="border-top: 1px solid var(--border-subtle); padding-top: 0.85rem; display: flex; gap: 0.5rem; flex-wrap: wrap;">
+            <button type="button" id="hub-load-all-btn" class="secondary-btn" style="flex: 1; min-height: 40px; font-size: 0.78rem;">
+              🌐 View All Leads
+            </button>
+            <button type="button" id="hub-export-csv-btn" class="secondary-btn" style="flex: 1; min-height: 40px; font-size: 0.78rem;">
+              📥 Export CSV
+            </button>
+          </div>
+        </div>
+      </div>
     </div>
 
     <!-- Lead Workspace Drawer / Modal (Slide-up bottom sheet on mobile, dialog on desktop) -->
@@ -620,6 +694,7 @@
     <!-- Add Custom Lead Modal -->
     <div id="add-lead-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="add-lead-modal-title">
       <div class="modal-card" style="max-width: 620px;">
+        <div class="drawer-drag-handle"></div>
         <div class="modal-header">
           <div class="modal-header-title">
             <span class="modal-icon">➕</span>
@@ -743,6 +818,14 @@
             <input type="checkbox" id="add-lead-sync-supabase" checked />
             <label for="add-lead-sync-supabase" style="font-size: 0.82rem; color: var(--text-secondary); cursor: pointer;">
               Sync &amp; save permanently to Supabase database
+            </label>
+          </div>
+
+          <!-- Switch to destination table option -->
+          <div style="display: flex; align-items: center; gap: 0.5rem; margin-top: 0.5rem;">
+            <input type="checkbox" id="add-lead-switch-table" checked />
+            <label for="add-lead-switch-table" style="font-size: 0.82rem; color: var(--text-secondary); cursor: pointer;">
+              Open destination table immediately after adding
             </label>
           </div>
 
