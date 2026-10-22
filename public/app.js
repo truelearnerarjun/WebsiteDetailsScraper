@@ -2997,17 +2997,13 @@ document.addEventListener("DOMContentLoaded", () => {
 
   if (navSavedTablesBtn) {
     navSavedTablesBtn.addEventListener("click", () => {
-      if (resultsPanel.classList.contains("hidden")) {
-        loadLeadsFromSupabase(null);
-      } else if (savedTablesBtn) {
-        savedTablesBtn.click();
-      }
+      openTableHubModal();
     });
   }
 
   if (emptyLoadTablesBtn) {
     emptyLoadTablesBtn.addEventListener("click", () => {
-      loadLeadsFromSupabase(null);
+      openTableHubModal();
     });
   }
 

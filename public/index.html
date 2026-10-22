@@ -70,6 +70,13 @@
       <!-- Search Form -->
       <section class="search-section">
         <form id="search-form" class="search-box">
+          <div class="search-intro">
+            <div>
+              <p class="section-eyebrow">Lead discovery</p>
+              <h1>Build your next prospect list</h1>
+            </div>
+            <p>Search a market, qualify the results, then save the leads you want to work.</p>
+          </div>
           <div class="input-row">
             <div class="input-field-wrap">
               <svg class="search-glyph" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
@@ -398,18 +405,23 @@
             <line x1="3" y1="18" x2="3.01" y2="18"></line>
           </svg>
         </div>
-        <p class="empty-title">Ready to extract places</p>
-        <p class="empty-desc">Enter a search keyword above or pick a preset to discover ranked listings with verified phone, emails, and full mobile lead workspace.</p>
-        <div style="margin-top: 1.25rem; display: flex; gap: 0.75rem; justify-content: center; flex-wrap: wrap;">
-          <button type="button" id="empty-add-lead-btn" class="primary-btn" style="padding: 0.55rem 1.1rem; display: inline-flex; align-items: center; gap: 0.5rem; font-weight: 500;">
+        <p class="empty-title">Your lead workspace is ready</p>
+        <p class="empty-desc">Start with a market search, review the best matches, then save the people and businesses worth following up with.</p>
+        <div class="empty-steps" aria-label="How the lead workflow works">
+          <div><strong>1</strong><span>Search a market</span></div>
+          <div><strong>2</strong><span>Qualify results</span></div>
+          <div><strong>3</strong><span>Save to a table</span></div>
+        </div>
+        <div class="empty-actions">
+          <button type="button" id="empty-add-lead-btn" class="primary-btn empty-action-btn">
             <span>➕</span>
             <span>Add Lead</span>
           </button>
-          <button type="button" id="empty-create-table-btn" class="secondary-btn" style="padding: 0.55rem 1.1rem; display: inline-flex; align-items: center; gap: 0.5rem; font-weight: 500;">
+          <button type="button" id="empty-create-table-btn" class="secondary-btn empty-action-btn">
             <span>📋</span>
             <span>Create New Table</span>
           </button>
-          <button type="button" id="empty-load-tables-btn" class="secondary-btn" style="padding: 0.55rem 1.1rem; display: inline-flex; align-items: center; gap: 0.5rem; font-weight: 500;">
+          <button type="button" id="empty-load-tables-btn" class="secondary-btn empty-action-btn">
             <span>📁</span>
             <span>Browse Saved Tables</span>
           </button>
@@ -421,7 +433,7 @@
     <div id="mobile-dock" class="mobile-dock">
       <button type="button" id="mobile-dock-sync-btn" class="mobile-dock-btn primary" title="Save Places to Supabase">
         <span class="dock-btn-icon">💾</span>
-        <span id="mobile-dock-sync-text">Save DB</span>
+        <span id="mobile-dock-sync-text">Save</span>
       </button>
 
       <!-- Dynamic Selection Action: Shown when rows are checked -->
@@ -433,13 +445,13 @@
       <!-- Dedicated Custom Lead Button (creates brand new lead from scratch) -->
       <button type="button" id="mobile-dock-custom-lead-btn" class="mobile-dock-btn" title="Create Custom Lead">
         <span class="dock-btn-icon">➕</span>
-        <span>Custom Lead</span>
+        <span>Add lead</span>
       </button>
 
       <!-- Single Table Button (Opens Table & Views Hub Popup) -->
       <button type="button" id="mobile-dock-table-hub-btn" class="mobile-dock-btn" title="Tables &amp; Views Hub">
         <span class="dock-btn-icon">📋</span>
-        <span id="mobile-dock-table-hub-text">Table</span>
+        <span id="mobile-dock-table-hub-text">Tables</span>
       </button>
 
       <!-- Backward compatibility aliases (hidden) -->
@@ -461,8 +473,8 @@
           <div class="modal-header-title">
             <span class="modal-icon">📋</span>
             <div>
-              <h2 id="table-hub-title">Tables &amp; Views</h2>
-              <div style="font-size: 0.76rem; color: var(--text-muted); margin-top: 2px;">Switch display view, switch tables, or create new table</div>
+              <h2 id="table-hub-title">Choose a table</h2>
+              <div style="font-size: 0.76rem; color: var(--text-muted); margin-top: 2px;">Open a saved table, change the view, or create a new one</div>
             </div>
           </div>
           <button type="button" id="close-table-hub-btn" class="modal-close-btn" aria-label="Close dialog">✕</button>
@@ -470,7 +482,7 @@
 
         <div class="modal-body" style="padding: 1rem 1.15rem;">
           <!-- View Switcher Section -->
-          <div style="margin-bottom: 1.25rem;">
+          <div class="hub-view-section" style="margin-bottom: 1.25rem;">
             <label class="workspace-label" style="margin-bottom: 0.45rem;">Switch View</label>
             <div class="hub-view-switcher" style="display: grid; grid-template-columns: 1fr 1fr; gap: 0.6rem;">
               <button type="button" id="hub-switch-table-btn" class="hub-view-btn">
@@ -487,7 +499,7 @@
           </div>
 
           <!-- Saved Tables List Section -->
-          <div style="margin-bottom: 1.25rem;">
+          <div class="hub-table-section" style="margin-bottom: 1.25rem;">
             <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 0.5rem;">
               <label class="workspace-label" style="margin-bottom: 0;">Saved Tables in Database (<span id="hub-saved-tables-count">0</span>)</label>
               <button type="button" id="hub-create-table-btn" class="secondary-btn" style="font-size: 0.74rem; padding: 0.25rem 0.6rem; min-height: 28px; border-color: rgba(56, 189, 248, 0.4); color: var(--accent-cyan, #38bdf8);">
@@ -500,7 +512,7 @@
           </div>
 
           <!-- Table Actions Quick Links -->
-          <div style="border-top: 1px solid var(--border-subtle); padding-top: 0.85rem; display: flex; gap: 0.5rem; flex-wrap: wrap;">
+          <div class="hub-quick-actions" style="border-top: 1px solid var(--border-subtle); padding-top: 0.85rem; display: flex; gap: 0.5rem; flex-wrap: wrap;">
             <button type="button" id="hub-load-all-btn" class="secondary-btn" style="flex: 1; min-height: 40px; font-size: 0.78rem;">
               🌐 View All Leads
             </button>
