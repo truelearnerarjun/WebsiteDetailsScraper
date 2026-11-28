@@ -138,6 +138,18 @@ def generate_identity_key(lead: dict) -> str:
     return f"fallback:{rank}:{time.time()}"
 
 
+# Columns added by the AEO feature (supabase_migrations/2026-11-28_aeo_prospect.sql).
+# If a table does not have them yet, saves still work: they are dropped and the user is told to migrate.
+AEO_COLUMNS = ("aeo_score", "aeo_grade", "aeo_top_issue", "aeo_issues", "aeo_checked_at", "prospect_score", "prospect_reason")
+
+
+def _int_or_none(value):
+    try:
+        return int(value) if str(value).strip() != "" else None
+    except (ValueError, TypeError):
+        return None
+
+
 def format_lead_for_supabase(lead: dict, query: str = "") -> dict:
     """Format and sanitize lead dict into clean PostgreSQL column types."""
     # Convert rating to float or None
@@ -201,6 +213,13 @@ def format_lead_for_supabase(lead: dict, query: str = "") -> dict:
         "notes": str(lead.get("notes") or "").strip(),
         "tags": str(lead.get("tags") or "").strip(),
         "owner": str(lead.get("owner") or "").strip(),
+        "aeo_score": _int_or_none(lead.get("aeo_score")),
+        "aeo_grade": str(lead.get("aeo_grade") or "").strip(),
+        "aeo_top_issue": str(lead.get("aeo_top_issue") or "").strip(),
+        "aeo_issues": str(lead.get("aeo_issues") or "").strip(),
+        "aeo_checked_at": str(lead.get("aeo_checked_at") or "").strip() or None,
+        "prospect_score": _int_or_none(lead.get("prospect_score")) or 0,
+        "prospect_reason": str(lead.get("prospect_reason") or "").strip(),
     }
 
 
@@ -323,6 +342,7 @@ def upsert_leads(leads: list, query: str = "", table: str | None = None) -> dict
     # Send in chunks of 50 to avoid request body limits
     chunk_size = 50
     total_saved = 0
+    needs_aeo_migration = False
     saved_records = []
 
     for i in range(0, len(formatted_leads), chunk_size):
@@ -330,8 +350,11 @@ def upsert_leads(leads: list, query: str = "", table: str | None = None) -> dict
         try:
             resp = requests.post(endpoint, json=chunk, headers=headers, timeout=15)
             if resp.status_code == 400 and ("PGRST204" in resp.text or "linkedin" in resp.text):
-                # Remote table does not have linkedin column yet; retry without it
-                chunk_fallback = [{k: v for k, v in row.items() if k != "linkedin"} for row in chunk]
+                # Remote table is missing newer columns (linkedin and/or the AEO columns); retry without them
+                drop = {"linkedin", *AEO_COLUMNS}
+                if any(col in resp.text for col in AEO_COLUMNS):
+                    needs_aeo_migration = True
+                chunk_fallback = [{k: v for k, v in row.items() if k not in drop} for row in chunk]
                 resp = requests.post(endpoint, json=chunk_fallback, headers=headers, timeout=15)
 
             if resp.status_code in (200, 201):
@@ -367,7 +390,9 @@ def upsert_leads(leads: list, query: str = "", table: str | None = None) -> dict
         "table": cfg["table"],
         "env": cfg["env"],
         "is_local": cfg["is_local"],
-        "message": f"Successfully synced {total_saved or len(formatted_leads)} leads to Supabase table '{cfg['table']}' ({cfg['env']} environment)",
+        "message": f"Successfully synced {total_saved or len(formatted_leads)} leads to Supabase table '{cfg['table']}' ({cfg['env']} environment)"
+        + (" (AEO and prospect scores were NOT saved: run supabase_migrations/2026-11-28_aeo_prospect.sql in the Supabase SQL Editor)" if needs_aeo_migration else ""),
+        "needs_aeo_migration": needs_aeo_migration,
     }
 
 

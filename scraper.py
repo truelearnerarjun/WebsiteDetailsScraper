@@ -163,6 +163,13 @@ FIELDS = [
     "pages_checked",
     "status",
     "lead_score",
+    "prospect_score",
+    "prospect_reason",
+    "aeo_score",
+    "aeo_grade",
+    "aeo_top_issue",
+    "aeo_issues",
+    "aeo_checked_at",
     "data_confidence",
     "data_sources",
     "duplicate_count",
@@ -1320,6 +1327,7 @@ def main():
     distance = FILTER_DISTANCE
     max_results = SEARCH_RANK_DEPTH
     max_rating = 0.0
+    run_aeo = os.getenv("AEO_CHECK", "1") != "0"
 
     # Parse arguments
     args = sys.argv[1:]
@@ -1328,7 +1336,9 @@ def main():
 
     while idx < len(args):
         arg = args[idx]
-        if arg in ("--top-rated", "-tr"):
+        if arg == "--no-aeo":
+            run_aeo = False
+        elif arg in ("--top-rated", "-tr"):
             top_rated = True
             min_rating = 4.5
         elif arg == "--no-top-rated":
@@ -1500,6 +1510,12 @@ def main():
                 f"Emails: {email_disp} | "
                 f"Phone: {phone_disp}"
             )
+
+    # Quick AEO check + prospect score for every lead (skip with --no-aeo or AEO_CHECK=0)
+    if run_aeo and all_results:
+        from aeo_check import enrich_with_aeo
+        print(f"\n[+] Running quick AEO check on {len(all_results)} lead(s)...", flush=True)
+        enrich_with_aeo(all_results)
 
     # Sort final CSV in exact order of Google search rank (#1, #2, #3, ...)
     sort_and_save_csv(output_file, all_results)

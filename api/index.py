@@ -21,6 +21,7 @@ import requests
 from bs4 import BeautifulSoup
 from ddgs import DDGS
 import supabase_client
+from aeo_check import enrich_with_aeo
 
 # Load environment variables from .env if present locally
 load_dotenv()
@@ -552,7 +553,7 @@ def find_business_website(name: str, query: str) -> str:
     return ""
 
 
-def run_local_scraper(query: str, max_results: int, mode: str = "places", min_rating: float = 0.0, max_rating: float = 0.0) -> list:
+def run_local_scraper(query: str, max_results: int, mode: str = "places", min_rating: float = 0.0, max_rating: float = 0.0, run_aeo: bool = True) -> list:
     """Connect UI directly to scraper.py when running locally."""
     try:
         import sys
@@ -626,7 +627,7 @@ def run_local_scraper(query: str, max_results: int, mode: str = "places", min_ra
             enriched = filtered_enriched
 
         enriched.sort(key=lambda r: scraper.parse_rank_num(r.get("search_rank", "")))
-        final_leads = add_lead_intelligence(enriched)[:max_results]
+        final_leads = with_aeo(add_lead_intelligence(enriched)[:max_results], run_aeo)
 
         # Auto-save to CSV on disk matching CLI output format
         try:
@@ -644,10 +645,21 @@ def run_local_scraper(query: str, max_results: int, mode: str = "places", min_ra
 
 
 
-def discover_places(query: str, max_results: int = 30, mode: str = "places", min_rating: float = 0.0, max_rating: float = 0.0) -> tuple:
+def with_aeo(leads: list, run_aeo: bool) -> list:
+    """Add the quick AEO check + prospect score to leads (see aeo_check.py)."""
+    if not run_aeo or not leads:
+        return leads
+    try:
+        return enrich_with_aeo(leads)
+    except Exception as e:  # never lose a scrape because the AEO step failed
+        print(f"[AEO] check failed: {e}", flush=True)
+        return leads
+
+
+def discover_places(query: str, max_results: int = 30, mode: str = "places", min_rating: float = 0.0, max_rating: float = 0.0, run_aeo: bool = True) -> tuple:
     # 1. Local mode: connect UI directly to scraper.py
     if is_local_env():
-        local_leads = run_local_scraper(query, max_results=max_results, mode=mode, min_rating=min_rating, max_rating=max_rating)
+        local_leads = run_local_scraper(query, max_results=max_results, mode=mode, min_rating=min_rating, max_rating=max_rating, run_aeo=run_aeo)
         if local_leads:
             return local_leads, {
                 "source": f"scraper_py_{mode}",
@@ -696,7 +708,7 @@ def discover_places(query: str, max_results: int = 30, mode: str = "places", min
             except Exception:
                 enriched.append(futures[f])
 
-    return add_lead_intelligence(enriched)[:max_results], meta
+    return with_aeo(add_lead_intelligence(enriched)[:max_results], run_aeo), meta
 
 
 # ---------------------------------------------------------------------------
@@ -1029,6 +1041,7 @@ def scrape_endpoint():
     min_rating = 0.0
     max_rating = 0.0
     auto_save_supabase = False
+    run_aeo = os.getenv("AEO_CHECK", "1") != "0"
 
     if request.method == "POST":
         data = request.get_json(silent=True) or {}
@@ -1036,6 +1049,8 @@ def scrape_endpoint():
         count = int(data.get("count", 15))
         mode = data.get("mode", "places").strip().lower()
         auto_save_supabase = bool(data.get("auto_save_supabase"))
+        if "aeo" in data:
+            run_aeo = run_aeo and str(data.get("aeo")).lower() not in ("0", "false", "no")
         try:
             min_rating = float(data.get("min_rating", 0.0) or 0.0)
         except (ValueError, TypeError):
@@ -1049,6 +1064,8 @@ def scrape_endpoint():
         count = int(request.args.get("n", 15) or request.args.get("count", 15))
         mode = request.args.get("mode", "places").strip().lower()
         auto_save_supabase = request.args.get("auto_save_supabase", "").lower() in ("true", "1", "yes")
+        if "aeo" in request.args:
+            run_aeo = run_aeo and request.args.get("aeo", "").lower() not in ("0", "false", "no")
         try:
             min_rating = float(request.args.get("min_rating", 0.0) or 0.0)
         except (ValueError, TypeError):
@@ -1065,7 +1082,7 @@ def scrape_endpoint():
     if not query:
         return jsonify({"error": "Missing 'query' or 'q' parameter"}), 400
 
-    leads, meta = discover_places(query, max_results=count, mode=mode, min_rating=min_rating, max_rating=max_rating)
+    leads, meta = discover_places(query, max_results=count, mode=mode, min_rating=min_rating, max_rating=max_rating, run_aeo=run_aeo)
 
     # Supabase auto-sync if configured or requested
     cfg = supabase_client.get_supabase_config()

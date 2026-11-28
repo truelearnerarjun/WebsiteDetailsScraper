@@ -3266,3 +3266,20 @@ select.workspace-text-input optgroup {
 @keyframes auth-fade { from { opacity: 0; } to { opacity: 1; } }
 @keyframes auth-rise { from { opacity: 0; transform: translateY(12px) scale(0.98); } to { opacity: 1; transform: none; } }
 @keyframes auth-shake { 0%, 100% { transform: translateX(0); } 25% { transform: translateX(-6px); } 75% { transform: translateX(6px); } }
+
+/* --- AEO prospect score & "Do not contact" status --- */
+.prospect-badge {
+  display: inline-flex; align-items: center; justify-content: center;
+  min-width: 30px; padding: 0.15rem 0.4rem; border-radius: 999px;
+  font-family: var(--font-mono); font-size: 0.74rem; font-weight: 700; cursor: help;
+  border: 1px solid rgba(148, 163, 184, 0.3); background: rgba(148, 163, 184, 0.08); color: #cbd5e1;
+}
+.prospect-badge.hot  { border-color: rgba(249, 115, 22, 0.45); background: rgba(249, 115, 22, 0.14); color: #fdba74; }
+.prospect-badge.warm { border-color: rgba(234, 179, 8, 0.4);  background: rgba(234, 179, 8, 0.12);  color: #fde047; }
+.prospect-badge.cold { border-color: rgba(96, 165, 250, 0.35); background: rgba(96, 165, 250, 0.1);  color: #93c5fd; }
+.aeo-mini { margin-top: 0.2rem; font-family: var(--font-mono); font-size: 0.66rem; color: var(--text-muted); cursor: help; }
+.pipeline-dot.do-not-contact { background: #64748b; }
+.status-pill.do-not-contact { background: rgba(100, 116, 139, 0.16); color: #cbd5e1; border-color: rgba(100, 116, 139, 0.4); }
+.table-status-select.do-not-contact { color: #94a3b8; border-color: rgba(100, 116, 139, 0.45); }
+tr.is-dnc td { opacity: 0.55; }
+tr.is-dnc td:first-child, tr.is-dnc td:nth-child(4) { opacity: 1; }

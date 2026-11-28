@@ -87,8 +87,8 @@
                 type="text" 
                 id="search-query-input" 
                 class="query-input" 
-                placeholder="Search query (e.g. hair transplant doctors in mumbai)" 
-                value="hair transplant doctors in mumbai" 
+                placeholder="Search query (e.g. dentists in vashi)"
+                value=""
                 required 
                 autocomplete="off"
                 spellcheck="false"
@@ -168,16 +168,6 @@
                   <input type="checkbox" id="auto-sync-supabase">
                   <span>Auto-save to Supabase</span>
                 </label>
-              </div>
-            </div>
-
-            <!-- Presets -->
-            <div class="option-item presets-group">
-              <span class="option-label">Presets</span>
-              <div class="preset-links">
-                <button type="button" class="preset-link" data-query="hair transplant doctors in mumbai">Hair Transplant Mumbai</button>
-                <button type="button" class="preset-link" data-query="best doctor in ghansoli navi mumbai">Doctors Ghansoli</button>
-                <button type="button" class="preset-link" data-query="top dermatologists in bandra west">Dermatology Bandra</button>
               </div>
             </div>
           </div>
@@ -268,6 +258,7 @@
             <select id="lead-sort-select" class="table-filter-select" aria-label="Sort leads">
               <option value="rank">Sort: rank</option>
               <option value="score">Sort: lead score</option>
+              <option value="prospect">Sort: AEO prospect score</option>
               <option value="rating">Sort: rating</option>
             </select>
 
@@ -361,6 +352,11 @@
               <span class="pipeline-label">Rejected</span>
               <span class="pipeline-count" id="count-status-rejected">0</span>
             </button>
+            <button type="button" class="pipeline-pill" data-status="Do not contact">
+              <span class="pipeline-dot do-not-contact"></span>
+              <span class="pipeline-label">Do not contact</span>
+              <span class="pipeline-count" id="count-status-dnc">0</span>
+            </button>
           </div>
         </div>
 
@@ -372,6 +368,7 @@
                 <th style="width: 44px; text-align: center;"><input type="checkbox" id="select-all-leads-cb" title="Select / deselect all filtered leads"></th>
                 <th style="width: 55px; text-align: center;">Rank</th>
                 <th style="width: 65px; text-align: center;">Score</th>
+                <th style="width: 80px; text-align: center;" title="AEO prospect score (0-100): strong business + weak AI readiness + reachable. Hover a value for the reasons.">Prospect</th>
                 <th style="width: 140px;">Workspace Status</th>
                 <th style="min-width: 200px; max-width: 280px;">Business &amp; Category</th>
                 <th style="width: 120px;">Rating &amp; Reviews</th>
@@ -552,6 +549,7 @@
               <button type="button" class="status-select-btn" data-status="Contacted">Contacted</button>
               <button type="button" class="status-select-btn" data-status="Qualified">Qualified</button>
               <button type="button" class="status-select-btn" data-status="Rejected">Rejected</button>
+              <button type="button" class="status-select-btn" data-status="Do not contact">Do not contact</button>
             </div>
           </div>
 
@@ -792,6 +790,7 @@
               <button type="button" class="status-select-btn" data-status="Contacted">Contacted</button>
               <button type="button" class="status-select-btn" data-status="Qualified">Qualified</button>
               <button type="button" class="status-select-btn" data-status="Rejected">Rejected</button>
+              <button type="button" class="status-select-btn" data-status="Do not contact">Do not contact</button>
             </div>
           </div>
 

@@ -62,6 +62,7 @@ document.addEventListener("DOMContentLoaded", () => {
   const countStatusContacted = document.getElementById("count-status-contacted");
   const countStatusQualified = document.getElementById("count-status-qualified");
   const countStatusRejected = document.getElementById("count-status-rejected");
+  const countStatusDnc = document.getElementById("count-status-dnc");
 
   // Mobile Action Dock Elements
   const mobileDock = document.getElementById("mobile-dock");
@@ -797,7 +798,7 @@ document.addEventListener("DOMContentLoaded", () => {
 
   // Update pipeline counts across all categories
   function updatePipelineCounters() {
-    const counts = { all: currentLeads.length, New: 0, Reviewed: 0, Contacted: 0, Qualified: 0, Rejected: 0 };
+    const counts = { all: currentLeads.length, New: 0, Reviewed: 0, Contacted: 0, Qualified: 0, Rejected: 0, "Do not contact": 0 };
     currentLeads.forEach((lead) => {
       ensureWorkspaceFields(lead);
       const s = lead.lead_status || "New";
@@ -814,6 +815,24 @@ document.addEventListener("DOMContentLoaded", () => {
     if (countStatusContacted) countStatusContacted.textContent = counts.Contacted;
     if (countStatusQualified) countStatusQualified.textContent = counts.Qualified;
     if (countStatusRejected) countStatusRejected.textContent = counts.Rejected;
+    if (countStatusDnc) countStatusDnc.textContent = counts["Do not contact"];
+  }
+
+  // AEO prospect score cell: strong business + weak AI readiness + reachable (see aeo_check.py)
+  function prospectCellHtml(lead) {
+    const has = (v) => v !== undefined && v !== null && v !== "";
+    const p = lead.prospect_score;
+    const aeo = lead.aeo_score;
+    const tip = [
+      lead.prospect_reason ? `Why: ${lead.prospect_reason}` : "",
+      has(aeo) ? `AEO quick check: ${aeo}/100 (${lead.aeo_grade || "-"})` : "",
+      lead.aeo_top_issue ? `Top issue: ${lead.aeo_top_issue}` : "",
+      lead.aeo_issues ? `Other issues: ${lead.aeo_issues}` : "",
+    ].filter(Boolean).join("\n") || "Not checked yet";
+    const tier = !has(p) ? "none" : p >= 60 ? "hot" : p >= 40 ? "warm" : "cold";
+    const sub = has(aeo) ? `AEO ${aeo}` : (lead.aeo_top_issue ? "AEO n/a" : "");
+    return `<span class="prospect-badge ${tier}" title="${escapeHtml(tip)}">${has(p) ? escapeHtml(String(p)) : "–"}</span>` +
+      (sub ? `<div class="aeo-mini" title="${escapeHtml(tip)}">${escapeHtml(sub)}</div>` : "");
   }
 
   // Pipeline filter button clicks
@@ -928,6 +947,7 @@ document.addEventListener("DOMContentLoaded", () => {
 
     return filtered.sort((a, b) => {
       if (sortBy === "score") return Number(b.lead_score || 0) - Number(a.lead_score || 0);
+      if (sortBy === "prospect") return Number(b.prospect_score || 0) - Number(a.prospect_score || 0);
       if (sortBy === "rating") return Number(b.review_rating || 0) - Number(a.review_rating || 0);
       return Number((a.search_rank || "").replace(/\D/g, "")) - Number((b.search_rank || "").replace(/\D/g, ""));
     });
@@ -1078,18 +1098,19 @@ document.addEventListener("DOMContentLoaded", () => {
     tableBody.innerHTML = "";
 
     if (leads.length === 0) {
-      tableBody.innerHTML = `<tr><td colspan="14" style="text-align: center; color: var(--text-muted); padding: 2rem;">No matching listings found in this filter.</td></tr>`;
+      tableBody.innerHTML = `<tr><td colspan="15" style="text-align: center; color: var(--text-muted); padding: 2rem;">No matching listings found in this filter.</td></tr>`;
       return;
     }
 
     leads.forEach((lead) => {
       ensureWorkspaceFields(lead);
       const tr = document.createElement("tr");
+      if ((lead.lead_status || "") === "Do not contact") tr.classList.add("is-dnc");
 
       const rankStr = lead.search_rank || "";
       const rankNum = rankStr.replace("#", "").padStart(2, "0");
       const currentStatus = lead.lead_status || "New";
-      const statusClass = currentStatus.toLowerCase();
+      const statusClass = currentStatus.toLowerCase().replace(/\s+/g, "-");
       const isSelected = selectedLeadKeys.has(lead.identity_key);
 
       // Hours tag style
@@ -1114,6 +1135,9 @@ document.addEventListener("DOMContentLoaded", () => {
         <!-- Contactability score -->
         <td><span class="lead-score-badge" title="Lead Score">${escapeHtml(String(lead.lead_score ?? 0))}</span></td>
 
+        <!-- AEO prospect score -->
+        <td style="text-align: center;">${prospectCellHtml(lead)}</td>
+
         <!-- Workspace Status (Inline Dropdown) -->
         <td>
           <select class="table-status-select ${statusClass}" data-key="${escapeHtml(lead.identity_key)}">
@@ -1122,6 +1146,7 @@ document.addEventListener("DOMContentLoaded", () => {
             <option value="Contacted" ${currentStatus === "Contacted" ? "selected" : ""}>Contacted</option>
             <option value="Qualified" ${currentStatus === "Qualified" ? "selected" : ""}>Qualified</option>
             <option value="Rejected" ${currentStatus === "Rejected" ? "selected" : ""}>Rejected</option>
+            <option value="Do not contact" ${currentStatus === "Do not contact" ? "selected" : ""}>Do not contact</option>
           </select>
         </td>
 
@@ -1335,7 +1360,7 @@ document.addEventListener("DOMContentLoaded", () => {
       const rankStr = lead.search_rank || "";
       const rankNum = rankStr.replace("#", "").padStart(2, "0");
       const currentStatus = lead.lead_status || "New";
-      const statusClass = currentStatus.toLowerCase();
+      const statusClass = currentStatus.toLowerCase().replace(/\s+/g, "-");
 
       // Phone formatting for click-to-call and WhatsApp
       const firstPhone = (lead.phone || "").split(";")[0].trim();
@@ -1360,6 +1385,7 @@ document.addEventListener("DOMContentLoaded", () => {
             <input type="checkbox" class="row-select-cb" data-key="${escapeHtml(lead.identity_key)}" ${isSelected ? "checked" : ""}>
             <span style="font-family: var(--font-mono); font-size: 0.8rem; font-weight: 700; color: var(--accent-primary);">#${escapeHtml(rankNum)}</span>
             <span class="lead-score-badge" title="Lead Score (${lead.data_confidence || 'Low'} Confidence)">${escapeHtml(String(lead.lead_score ?? 0))}</span>
+            ${prospectCellHtml(lead)}
             ${lead.category ? `<span class="category-tag">${escapeHtml(lead.category)}</span>` : ""}
           </div>
           <div style="display: flex; align-items: center; gap: 0.4rem;">
@@ -1602,6 +1628,12 @@ document.addEventListener("DOMContentLoaded", () => {
       "pages_checked",
       "status",
       "lead_score",
+      "prospect_score",
+      "prospect_reason",
+      "aeo_score",
+      "aeo_grade",
+      "aeo_top_issue",
+      "aeo_issues",
       "data_confidence",
       "data_sources",
       "duplicate_count",

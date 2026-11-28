@@ -50,7 +50,7 @@ CREATE TABLE IF NOT EXISTS public.leads (
     merged_ranks TEXT,
 
     -- Lead Workspace & Pipeline Management
-    lead_status TEXT DEFAULT 'New', -- 'New', 'Reviewed', 'Contacted', 'Qualified', 'Rejected'
+    lead_status TEXT DEFAULT 'New', -- 'New', 'Reviewed', 'Contacted', 'Qualified', 'Rejected', 'Do not contact'
     notes TEXT DEFAULT '',
     tags TEXT DEFAULT '',
     owner TEXT DEFAULT ''
@@ -62,6 +62,13 @@ ALTER TABLE public.leads ADD COLUMN IF NOT EXISTS lead_status TEXT DEFAULT 'New'
 ALTER TABLE public.leads ADD COLUMN IF NOT EXISTS notes TEXT DEFAULT '';
 ALTER TABLE public.leads ADD COLUMN IF NOT EXISTS tags TEXT DEFAULT '';
 ALTER TABLE public.leads ADD COLUMN IF NOT EXISTS owner TEXT DEFAULT '';
+ALTER TABLE public.leads ADD COLUMN IF NOT EXISTS aeo_score INTEGER;
+ALTER TABLE public.leads ADD COLUMN IF NOT EXISTS aeo_grade TEXT DEFAULT '';
+ALTER TABLE public.leads ADD COLUMN IF NOT EXISTS aeo_top_issue TEXT DEFAULT '';
+ALTER TABLE public.leads ADD COLUMN IF NOT EXISTS aeo_issues TEXT DEFAULT '';
+ALTER TABLE public.leads ADD COLUMN IF NOT EXISTS aeo_checked_at TIMESTAMPTZ;
+ALTER TABLE public.leads ADD COLUMN IF NOT EXISTS prospect_score INTEGER DEFAULT 0;
+ALTER TABLE public.leads ADD COLUMN IF NOT EXISTS prospect_reason TEXT DEFAULT '';
 
 -- 2. Performance Indexes for Search, Filtering, Pipeline & Scoring
 CREATE INDEX IF NOT EXISTS idx_leads_identity_key ON public.leads(identity_key);
@@ -160,6 +167,13 @@ ALTER TABLE public.leads_local ADD COLUMN IF NOT EXISTS lead_status TEXT DEFAULT
 ALTER TABLE public.leads_local ADD COLUMN IF NOT EXISTS notes TEXT DEFAULT '';
 ALTER TABLE public.leads_local ADD COLUMN IF NOT EXISTS tags TEXT DEFAULT '';
 ALTER TABLE public.leads_local ADD COLUMN IF NOT EXISTS owner TEXT DEFAULT '';
+ALTER TABLE public.leads_local ADD COLUMN IF NOT EXISTS aeo_score INTEGER;
+ALTER TABLE public.leads_local ADD COLUMN IF NOT EXISTS aeo_grade TEXT DEFAULT '';
+ALTER TABLE public.leads_local ADD COLUMN IF NOT EXISTS aeo_top_issue TEXT DEFAULT '';
+ALTER TABLE public.leads_local ADD COLUMN IF NOT EXISTS aeo_issues TEXT DEFAULT '';
+ALTER TABLE public.leads_local ADD COLUMN IF NOT EXISTS aeo_checked_at TIMESTAMPTZ;
+ALTER TABLE public.leads_local ADD COLUMN IF NOT EXISTS prospect_score INTEGER DEFAULT 0;
+ALTER TABLE public.leads_local ADD COLUMN IF NOT EXISTS prospect_reason TEXT DEFAULT '';
 
 -- Performance Indexes for leads_local
 CREATE INDEX IF NOT EXISTS idx_leads_local_identity_key ON public.leads_local(identity_key);
