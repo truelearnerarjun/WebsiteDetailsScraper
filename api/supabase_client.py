@@ -339,6 +339,10 @@ def upsert_leads(leads: list, query: str = "", table: str | None = None) -> dict
         "Prefer": "resolution=merge-duplicates,return=representation",
     }
 
+    # Never let a bulk save wipe out work done on a saved lead: re-scraping a keyword produces fresh
+    # leads with status "New" and empty notes, which would otherwise overwrite the saved values.
+    _preserve_workspace_fields(formatted_leads, cfg)
+
     # Send in chunks of 50 to avoid request body limits
     chunk_size = 50
     total_saved = 0
@@ -349,13 +353,23 @@ def upsert_leads(leads: list, query: str = "", table: str | None = None) -> dict
         chunk = formatted_leads[i:i + chunk_size]
         try:
             resp = requests.post(endpoint, json=chunk, headers=headers, timeout=15)
-            if resp.status_code == 400 and ("PGRST204" in resp.text or "linkedin" in resp.text):
-                # Remote table is missing newer columns (linkedin and/or the AEO columns); retry without them
-                drop = {"linkedin", *AEO_COLUMNS}
-                if any(col in resp.text for col in AEO_COLUMNS):
+            # The table may be missing newer columns (e.g. linkedin, or the AEO columns before the migration).
+            # PostgREST names one missing column per error, so drop only that column and retry, a few times at most.
+            dropped = set()
+            for _ in range(len(AEO_COLUMNS) + 2):
+                if resp.status_code != 400 or "PGRST204" not in resp.text:
+                    break
+                match = re.search(r"Could not find the '([^']+)' column", resp.text)
+                missing = match.group(1) if match else None
+                if not missing or missing in dropped or missing in ("identity_key", "business_name"):
+                    break
+                dropped.add(missing)
+                if missing in AEO_COLUMNS:
                     needs_aeo_migration = True
-                chunk_fallback = [{k: v for k, v in row.items() if k not in drop} for row in chunk]
-                resp = requests.post(endpoint, json=chunk_fallback, headers=headers, timeout=15)
+                chunk = [{k: v for k, v in row.items() if k not in dropped} for row in chunk]
+                resp = requests.post(endpoint, json=chunk, headers=headers, timeout=15)
+            if dropped:
+                print(f"[Supabase] Table '{cfg['table']}' is missing column(s) {sorted(dropped)}; saved without them.", flush=True)
 
             if resp.status_code in (200, 201):
                 try:
@@ -396,6 +410,49 @@ def upsert_leads(leads: list, query: str = "", table: str | None = None) -> dict
     }
 
 
+DO_NOT_CONTACT = "Do not contact"
+
+
+def _preserve_workspace_fields(rows: list, cfg: dict) -> None:
+    """
+    Merge saved workspace fields into rows about to be upserted (in place):
+    - status "New"/empty never overwrites a saved status
+    - "Do not contact" is sticky: a bulk save can't lift it (only an explicit single-lead update can)
+    - empty notes/tags/owner never overwrite saved ones
+    If the lookup fails, the save still goes ahead (same behaviour as before).
+    """
+    keys = [r["identity_key"] for r in rows if r.get("identity_key")]
+    if not keys:
+        return
+    headers = {"apikey": cfg["key"], "Authorization": f"Bearer {cfg['key']}"}
+    existing = {}
+    for i in range(0, len(keys), 50):
+        batch = keys[i:i + 50]
+        in_list = ",".join('"' + k.replace("\\", "\\\\").replace('"', '\\"') + '"' for k in batch)
+        try:
+            resp = requests.get(
+                f"{cfg['url']}/rest/v1/{cfg['table']}",
+                params={"select": "identity_key,lead_status,notes,tags,owner", "identity_key": f"in.({in_list})"},
+                headers=headers, timeout=10,
+            )
+            if resp.status_code == 200:
+                for rec in resp.json():
+                    existing[rec.get("identity_key")] = rec
+        except (requests.exceptions.RequestException, ValueError):
+            return
+    for row in rows:
+        saved = existing.get(row.get("identity_key"))
+        if not saved:
+            continue
+        saved_status = (saved.get("lead_status") or "").strip()
+        new_status = (row.get("lead_status") or "").strip()
+        if saved_status == DO_NOT_CONTACT or (saved_status and new_status in ("", "New")):
+            row["lead_status"] = saved_status
+        for field in ("notes", "tags", "owner"):
+            if not (row.get(field) or "").strip() and (saved.get(field) or "").strip():
+                row[field] = saved[field]
+
+
 def update_lead_workspace(identity_key: str, updates: dict, table: str | None = None) -> dict:
     """
     Update workspace fields (lead_status, notes, tags, owner, linkedin) for a single lead by identity_key.
@@ -432,9 +489,17 @@ def update_lead_workspace(identity_key: str, updates: dict, table: str | None = 
         if resp.status_code in (200, 204):
             try:
                 updated_records = resp.json() if resp.text else []
-                lead_data = updated_records[0] if updated_records else patch_data
             except Exception:
-                lead_data = patch_data
+                updated_records = None
+            if updated_records == []:
+                # PATCH matched no row: this lead was never saved to this table, so nothing was stored.
+                return {
+                    "success": False,
+                    "not_saved": True,
+                    "table": cfg["table"],
+                    "error": f"This lead is not saved in '{cfg['table']}' yet. Save it first to keep this change.",
+                }
+            lead_data = updated_records[0] if updated_records else patch_data
             return {
                 "success": True,
                 "lead": lead_data,

@@ -867,14 +867,24 @@ document.addEventListener("DOMContentLoaded", () => {
         table: currentSupabaseTable,
         ...updates,
       };
-      await fetch("/api/leads/update", {
+      const res = await fetch("/api/leads/update", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(payload),
       });
-      showToast(`Updated ${lead.business_name} (${updates.lead_status || "details"})`);
+      let result = {};
+      try { result = await res.json(); } catch (_) { /* non-JSON error page */ }
+      const what = updates.lead_status || "details";
+      if (res.ok && result.success) {
+        showToast(`Saved: ${lead.business_name} (${what})`);
+      } else if (result.not_saved) {
+        showToast(`Changed here only: ${lead.business_name} isn't in the database yet. Click "Save to Supabase" to keep it.`);
+      } else {
+        showToast(`Not saved: ${result.error || `server error ${res.status}`}`);
+      }
     } catch (e) {
       console.warn("Workspace field sync error:", e);
+      showToast(`Not saved: could not reach the server. Your change is only on this screen.`);
     }
   }
 
