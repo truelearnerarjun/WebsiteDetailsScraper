@@ -22,6 +22,7 @@ from bs4 import BeautifulSoup
 from ddgs import DDGS
 import supabase_client
 from aeo_check import enrich_with_aeo
+from contact_clean import clean_lead_contacts
 
 # Load environment variables from .env if present locally
 load_dotenv()
@@ -174,6 +175,7 @@ def add_lead_intelligence(leads: list) -> list:
     intelligent_leads = []
     for lead in merge_duplicate_leads(leads):
         item = dict(lead)
+        clean_lead_contacts(item)  # normalize + de-duplicate phones/emails (contact_clean.py)
         score = 0
         if item.get("business_name") and item.get("address"):
             score += 10
@@ -820,6 +822,10 @@ def supabase_leads():
     leads = supabase_client.fetch_saved_leads(
         query=query, keyword=keyword, limit=limit, min_score=min_score, lead_status=lead_status, table=table
     )
+    # Leads saved before contact cleanup existed still hold messy phones/emails; clean them on the way out.
+    for lead in leads:
+        if isinstance(lead, dict):
+            clean_lead_contacts(lead)
     cfg = supabase_client.get_supabase_config(table_override=table)
     return jsonify({
         "count": len(leads),

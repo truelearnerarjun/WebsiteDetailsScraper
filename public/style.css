@@ -3283,3 +3283,61 @@ select.workspace-text-input optgroup {
 .table-status-select.do-not-contact { color: #94a3b8; border-color: rgba(100, 116, 139, 0.45); }
 tr.is-dnc td { opacity: 0.55; }
 tr.is-dnc td:first-child, tr.is-dnc td:nth-child(4) { opacity: 1; }
+
+.lead-score-badge.labelled, .prospect-badge.labelled { min-width: 0; padding: 0.15rem 0.5rem; font-size: 0.7rem; }
+.aeo-mini.inline { margin: 0 0 0 0.15rem; display: inline; }
+.aeo-issue {
+  margin-top: 0.3rem; font-size: 0.72rem; line-height: 1.3; color: #fdba74;
+  display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; cursor: help;
+}
+
+/* Header badge states driven by the real DB connection / save result */
+.realtime-sync-badge.checking .realtime-pulse-dot { background: #94a3b8; box-shadow: none; animation: pulseSaving 1.2s infinite; }
+.realtime-sync-badge.warn { color: #fbbf24; border-color: rgba(245, 158, 11, 0.35); background: rgba(245, 158, 11, 0.08); }
+.realtime-sync-badge.warn .realtime-pulse-dot { background: #f59e0b; box-shadow: 0 0 6px #f59e0b; }
+.realtime-sync-badge.error { color: #fb7185; border-color: rgba(244, 63, 94, 0.4); background: rgba(244, 63, 94, 0.1); }
+.realtime-sync-badge.error .realtime-pulse-dot { background: #f43f5e; box-shadow: 0 0 6px #f43f5e; }
+
+/* Fit the leads table on laptop screens: drop the least-used columns (still shown in cards and the lead dialog) */
+@media (max-width: 1700px) { .col-hours { display: none; } }
+@media (max-width: 1560px) { .col-owner { display: none; } }
+@media (max-width: 1440px) { .col-address { display: none; } }
+
+/* Card actions: outreach-first, phone secondary, delete de-emphasised */
+.mobile-action-btn.secondary-contact { opacity: 0.8; font-size: 0.78rem; padding-top: 0.45rem; padding-bottom: 0.45rem; }
+.dnc-note { grid-column: 1 / -1; font-size: 0.75rem; color: #cbd5e1; background: rgba(100, 116, 139, 0.16);
+  border: 1px solid rgba(100, 116, 139, 0.4); border-radius: 8px; padding: 0.5rem 0.65rem; }
+.card-footer-actions { display: flex; justify-content: flex-end; margin-top: 0.5rem; }
+.card-delete-link { background: none; border: none; padding: 0.25rem 0.1rem; color: var(--text-muted); font-size: 0.74rem;
+  text-decoration: underline; text-underline-offset: 2px; cursor: pointer; }
+.card-delete-link:hover, .card-delete-link:focus-visible { color: #fb7185; }
+
+/* Laptop fit: use more of the screen and tighten columns that were wider than their content */
+.shell { max-width: 1480px; }
+.data-table th, .data-table td { padding-left: 0.55rem; padding-right: 0.55rem; }
+.data-table th:nth-child(2) { width: 58px !important; }   /* Rank */
+.data-table th:nth-child(3) { width: 74px !important; }   /* Contact */
+.data-table th:nth-child(4) { width: 80px !important; }   /* Prospect */
+.data-table th:nth-child(5) { width: 128px !important; }  /* Status */
+.data-table .table-status-select { max-width: 120px; }
+.data-table td input[placeholder="Add note..."] { min-width: 0; width: 100%; }
+@media (max-width: 1440px) {
+  .data-table th:nth-child(7) { width: 100px !important; } /* Rating */
+}
+@media (max-width: 1560px) { .data-table .manage-label { display: none; } .data-table th:nth-child(2) { width: 50px !important; } }
+.data-table td.rank-cell { white-space: nowrap; font-size: 0.78rem; }
+@media (max-width: 1560px) {
+  .data-table th:nth-child(8)  { min-width: 118px !important; width: 118px !important; }  /* Phone */
+  .data-table th:nth-child(9)  { min-width: 136px !important; width: 136px !important; }  /* Email */
+  .data-table th:nth-child(10) { min-width: 128px !important; }                           /* Notes */
+  .data-table td:nth-child(9)  { word-break: break-all; }
+}
+/* The table had a fixed 1300px minimum, which forced sideways scrolling on laptops; let it fit its container. */
+@media (max-width: 1560px) { .data-table { min-width: 0 !important; width: 100%; } }
+
+/* Phones: show the real DB status compactly, drop the header Save (the bottom dock has it), hide unavailable card actions */
+@media (max-width: 768px) {
+  .nav-right .realtime-sync-badge { display: inline-flex !important; padding: 0.2rem 0.45rem; font-size: 0.66rem; }
+  .nav-right .nav-save-btn { display: none !important; }
+  .mobile-action-grid .disabled-btn { display: none !important; }
+}

@@ -17,6 +17,7 @@ from urllib.robotparser import RobotFileParser
 import requests
 from bs4 import BeautifulSoup
 from ddgs import DDGS
+from contact_clean import clean_lead_contacts
 
 try:
     from dotenv import load_dotenv
@@ -1225,6 +1226,7 @@ def add_lead_intelligence(leads: list) -> list:
     intelligent_leads = []
     for lead in merge_duplicate_leads(leads):
         item = dict(lead)
+        clean_lead_contacts(item)  # normalize + de-duplicate phones/emails (contact_clean.py)
         score = 0
         if item.get("business_name") and item.get("address"):
             score += 10
@@ -1516,6 +1518,10 @@ def main():
         from aeo_check import enrich_with_aeo
         print(f"\n[+] Running quick AEO check on {len(all_results)} lead(s)...", flush=True)
         enrich_with_aeo(all_results)
+
+    # Clean phones/emails on the raw results too (they are what gets synced to Supabase below)
+    for r in all_results:
+        clean_lead_contacts(r)
 
     # Sort final CSV in exact order of Google search rank (#1, #2, #3, ...)
     sort_and_save_csv(output_file, all_results)

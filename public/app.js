@@ -391,22 +391,32 @@ document.addEventListener("DOMContentLoaded", () => {
   }
 
   // Restore preferred view or default to cards on mobile
+  // Phones always start in cards: the table cannot fit a phone screen, whatever was chosen on desktop.
   const storedView = localStorage.getItem("places_active_view");
-  if (storedView) {
-    setView(storedView);
-  } else if (window.innerWidth <= 768) {
+  if (window.innerWidth <= 768) {
     setView("cards");
+  } else if (storedView) {
+    setView(storedView);
   } else {
     setView("table");
   }
 
   // Toast notification
+  // Toasts stay long enough to read (about 1s per 15 characters, 3-10s) and close on click.
+  let toastTimer = null;
   function showToast(msg) {
     toast.textContent = msg;
     toast.classList.remove("hidden");
-    setTimeout(() => {
-      toast.classList.add("hidden");
-    }, 2800);
+    clearTimeout(toastTimer);
+    const ms = Math.min(10000, Math.max(3000, String(msg).length * 65));
+    toastTimer = setTimeout(() => toast.classList.add("hidden"), ms);
+  }
+  if (toast) {
+    toast.setAttribute("role", "status");
+    toast.setAttribute("aria-live", "polite");
+    toast.title = "Click to dismiss";
+    toast.style.cursor = "pointer";
+    toast.addEventListener("click", () => { clearTimeout(toastTimer); toast.classList.add("hidden"); });
   }
 
   // Generic In-App Confirmation Dialog (Eliminates browser window.confirm blocking)
@@ -462,15 +472,24 @@ document.addEventListener("DOMContentLoaded", () => {
   }
 
   // Realtime Sync Status Indicator (Header pill)
+  // Header badge: reflects the REAL database state (connection check + last save result)
+  const SYNC_STATES = {
+    checking:  ["checking", "Checking DB…", "Checking the database connection"],
+    connected: ["saved", "DB connected", "Database reachable"],
+    saving:    ["saving", "Saving...", "Saving to the database"],
+    synced:    ["saved", "Saved", "Last change was saved to the database"],
+    unsaved:   ["warn", "Not saved", "Some changes are only on this screen. Click Save to DB to keep them."],
+    error:     ["error", "Save failed", "The last save did not reach the database"],
+    offline:   ["error", "DB offline", "Cannot reach the database (paused project, wrong keys or no internet). Nothing will be saved."],
+  };
+  let dbOnline = null;
   function setRealtimeSyncStatus(status) {
     if (!realtimeSyncBadge || !realtimeSyncText) return;
-    if (status === "saving") {
-      realtimeSyncBadge.className = "realtime-sync-badge saving";
-      realtimeSyncText.textContent = "Saving...";
-    } else if (status === "synced") {
-      realtimeSyncBadge.className = "realtime-sync-badge saved";
-      realtimeSyncText.textContent = "Synced";
-    }
+    if (dbOnline === false && ["synced", "connected", "unsaved"].includes(status)) status = "offline";
+    const [cls, text, title] = SYNC_STATES[status] || SYNC_STATES.connected;
+    realtimeSyncBadge.className = `realtime-sync-badge ${cls}`;
+    realtimeSyncText.textContent = text;
+    realtimeSyncBadge.title = title;
   }
 
   // Persist Current View & Leads to LocalStorage (Ensures Refresh F5 never loses places)
@@ -558,9 +577,12 @@ document.addEventListener("DOMContentLoaded", () => {
         showToast("⚠️ Supabase not configured in .env. Click Supabase to set up.");
         openSupabaseModal();
       } else {
+        setRealtimeSyncStatus("error");
         showToast(`Supabase save error: ${result.error || "Unknown error"}`);
       }
+      if (!(res.ok && result.success)) setRealtimeSyncStatus("error");
     } catch (err) {
+      setRealtimeSyncStatus("error");
       showToast(`Network error: ${err.message}`);
     } finally {
       if (navSaveBtn) navSaveBtn.disabled = false;
@@ -752,7 +774,8 @@ document.addEventListener("DOMContentLoaded", () => {
         showToast(`Extracted ${currentLeads.length} places (auto-synced to Supabase)`);
         checkSupabaseStatus();
       } else {
-        showToast(`Extracted ${currentLeads.length} places in exact rank order`);
+        setRealtimeSyncStatus("unsaved");
+        showToast(`Extracted ${currentLeads.length} places in exact rank order (not saved yet: click Save to DB)`);
       }
     } catch (err) {
       console.error("Search error:", err);
@@ -818,11 +841,15 @@ document.addEventListener("DOMContentLoaded", () => {
     if (countStatusDnc) countStatusDnc.textContent = counts["Do not contact"];
   }
 
+  const TRAI_TIP = "Only call or WhatsApp people who gave you their number for this. Cold calls and WhatsApp to scraped numbers break TRAI rules in India.";
+
   // AEO prospect score cell: strong business + weak AI readiness + reachable (see aeo_check.py)
-  function prospectCellHtml(lead) {
+  function prospectCellHtml(lead, labelled = false) {
     const has = (v) => v !== undefined && v !== null && v !== "";
-    const p = lead.prospect_score;
     const aeo = lead.aeo_score;
+    // Leads saved before the AEO check existed come back with prospect_score 0 and no AEO data: show "not checked".
+    const checked = has(aeo) || !!lead.aeo_checked_at || !!(lead.aeo_top_issue || "").trim();
+    const p = checked ? lead.prospect_score : undefined;
     const tip = [
       lead.prospect_reason ? `Why: ${lead.prospect_reason}` : "",
       has(aeo) ? `AEO quick check: ${aeo}/100 (${lead.aeo_grade || "-"})` : "",
@@ -831,8 +858,21 @@ document.addEventListener("DOMContentLoaded", () => {
     ].filter(Boolean).join("\n") || "Not checked yet";
     const tier = !has(p) ? "none" : p >= 60 ? "hot" : p >= 40 ? "warm" : "cold";
     const sub = has(aeo) ? `AEO ${aeo}` : (lead.aeo_top_issue ? "AEO n/a" : "");
-    return `<span class="prospect-badge ${tier}" title="${escapeHtml(tip)}">${has(p) ? escapeHtml(String(p)) : "–"}</span>` +
+    const value = has(p) ? escapeHtml(String(p)) : "–";
+    if (labelled) {
+      return `<span class="prospect-badge ${tier} labelled" title="${escapeHtml(tip)}">Prospect ${value}</span>` +
+        (sub ? `<span class="aeo-mini inline" title="${escapeHtml(tip)}">${escapeHtml(sub)}</span>` : "");
+    }
+    return `<span class="prospect-badge ${tier}" title="${escapeHtml(tip)}">${value}</span>` +
       (sub ? `<div class="aeo-mini" title="${escapeHtml(tip)}">${escapeHtml(sub)}</div>` : "");
+  }
+
+  // The single biggest AEO problem, shown in the row/card so it's visible without hovering
+  function aeoIssueHtml(lead) {
+    const issue = (lead.aeo_top_issue || "").trim();
+    if (!issue) return "";
+    const others = (lead.aeo_issues || "").trim();
+    return `<div class="aeo-issue" title="${escapeHtml(others ? `All issues: ${others}` : issue)}">AEO: ${escapeHtml(issue)}</div>`;
   }
 
   // Pipeline filter button clicks
@@ -876,13 +916,17 @@ document.addEventListener("DOMContentLoaded", () => {
       try { result = await res.json(); } catch (_) { /* non-JSON error page */ }
       const what = updates.lead_status || "details";
       if (res.ok && result.success) {
+        setRealtimeSyncStatus("synced");
         showToast(`Saved: ${lead.business_name} (${what})`);
       } else if (result.not_saved) {
-        showToast(`Changed here only: ${lead.business_name} isn't in the database yet. Click "Save to Supabase" to keep it.`);
+        setRealtimeSyncStatus("unsaved");
+        showToast(`Changed here only: ${lead.business_name} isn't in the database yet. Click "Save to DB" to keep it.`);
       } else {
+        setRealtimeSyncStatus("error");
         showToast(`Not saved: ${result.error || `server error ${res.status}`}`);
       }
     } catch (e) {
+      setRealtimeSyncStatus("error");
       console.warn("Workspace field sync error:", e);
       showToast(`Not saved: could not reach the server. Your change is only on this screen.`);
     }
@@ -1143,7 +1187,7 @@ document.addEventListener("DOMContentLoaded", () => {
         <td class="rank-cell">#${escapeHtml(rankNum)}</td>
 
         <!-- Contactability score -->
-        <td><span class="lead-score-badge" title="Lead Score">${escapeHtml(String(lead.lead_score ?? 0))}</span></td>
+        <td><span class="lead-score-badge" title="Contact data: how complete this lead's contact details are (${escapeHtml(lead.data_confidence || 'Low')} confidence)">${escapeHtml(String(lead.lead_score ?? 0))}</span></td>
 
         <!-- AEO prospect score -->
         <td style="text-align: center;">${prospectCellHtml(lead)}</td>
@@ -1165,6 +1209,7 @@ document.addEventListener("DOMContentLoaded", () => {
           <div class="business-col">
             <div class="business-name" title="${escapeHtml(lead.business_name || '')}">${escapeHtml(lead.business_name || "Unknown")}</div>
             ${lead.category ? `<span class="category-tag">${escapeHtml(lead.category)}</span>` : ""}
+            ${aeoIssueHtml(lead)}
           </div>
         </td>
 
@@ -1202,7 +1247,7 @@ document.addEventListener("DOMContentLoaded", () => {
         </td>
 
         <!-- Owner & Tags -->
-        <td>
+        <td class="col-owner">
           <div style="display: flex; flex-direction: column; gap: 0.25rem;">
             <span class="owner-chip" style="font-size: 0.72rem;">👤 ${escapeHtml(lead.owner || "Unassigned")}</span>
             ${tagsHtml ? `<div>${tagsHtml}</div>` : ""}
@@ -1210,12 +1255,12 @@ document.addEventListener("DOMContentLoaded", () => {
         </td>
 
         <!-- Address -->
-        <td>
+        <td class="col-address">
           ${createExpandableHtml(lead.address, 45, "")}
         </td>
 
         <!-- Hours -->
-        <td>
+        <td class="col-hours">
           ${lead.hours_status ? `<span class="hours-tag ${hoursClass}">${escapeHtml(lead.hours_status)}</span>` : '<span style="color: var(--text-muted);">—</span>'}
         </td>
 
@@ -1229,11 +1274,11 @@ document.addEventListener("DOMContentLoaded", () => {
         <!-- Workspace Manage & Delete Actions -->
         <td style="text-align: center;">
           <div class="table-action-group">
-            <button type="button" class="secondary-btn table-manage-btn" style="padding: 0.25rem 0.5rem; font-size: 0.75rem;" title="Manage lead details">
-              ✏️ Manage
+            <button type="button" class="secondary-btn table-manage-btn" style="padding: 0.25rem 0.5rem; font-size: 0.75rem;" title="Manage lead details" aria-label="Manage lead details">
+              <span aria-hidden="true">✏️</span><span class="manage-label"> Manage</span>
             </button>
-            <button type="button" class="table-delete-btn" data-key="${escapeHtml(lead.identity_key)}" title="Delete lead permanently">
-              🗑️
+            <button type="button" class="table-delete-btn" data-key="${escapeHtml(lead.identity_key)}" title="Delete lead permanently (asks to confirm)" aria-label="Delete lead">
+              <span aria-hidden="true">🗑️</span>
             </button>
           </div>
         </td>
@@ -1379,6 +1424,7 @@ document.addEventListener("DOMContentLoaded", () => {
       if (waDigits.length === 10) waDigits = "91" + waDigits;
       else if (waDigits.length === 11 && waDigits.startsWith("0")) waDigits = "91" + waDigits.slice(1);
       const hasValidPhone = phoneDigits.length >= 7;
+      const isDnc = currentStatus === "Do not contact";
 
       // Extract tags into badges
       const tagsList = (lead.tags || "").split(",").map(t => t.trim()).filter(Boolean);
@@ -1394,8 +1440,8 @@ document.addEventListener("DOMContentLoaded", () => {
           <div style="display: flex; align-items: center; gap: 0.4rem; flex-wrap: wrap;">
             <input type="checkbox" class="row-select-cb" data-key="${escapeHtml(lead.identity_key)}" ${isSelected ? "checked" : ""}>
             <span style="font-family: var(--font-mono); font-size: 0.8rem; font-weight: 700; color: var(--accent-primary);">#${escapeHtml(rankNum)}</span>
-            <span class="lead-score-badge" title="Lead Score (${lead.data_confidence || 'Low'} Confidence)">${escapeHtml(String(lead.lead_score ?? 0))}</span>
-            ${prospectCellHtml(lead)}
+            <span class="lead-score-badge labelled" title="Contact data: how complete this lead's contact details are (${lead.data_confidence || 'Low'} confidence)">Contact ${escapeHtml(String(lead.lead_score ?? 0))}</span>
+            ${prospectCellHtml(lead, true)}
             ${lead.category ? `<span class="category-tag">${escapeHtml(lead.category)}</span>` : ""}
           </div>
           <div style="display: flex; align-items: center; gap: 0.4rem;">
@@ -1406,6 +1452,7 @@ document.addEventListener("DOMContentLoaded", () => {
         </div>
 
         <div class="card-item-title">${escapeHtml(lead.business_name || "Unknown")}</div>
+        ${aeoIssueHtml(lead)}
 
         <!-- Workspace Meta Preview -->
         <div class="card-workspace-meta">
@@ -1446,20 +1493,24 @@ document.addEventListener("DOMContentLoaded", () => {
           }
         </div>
 
-        <!-- Mobile Touch Target Actions Grid (Fully visible 2-column layout + full width delete) -->
+        <!-- Card actions: email first; call/WhatsApp secondary; nothing for "Do not contact"; delete is a quiet link -->
         <div class="mobile-action-grid">
-          ${hasValidPhone ? `
-            <a href="tel:${escapeHtml(firstPhone)}" class="mobile-action-btn call-btn" title="Call directly">
-              <span>📞</span> <span>Call</span>
-            </a>
-            <a href="https://wa.me/${escapeHtml(waDigits)}" target="_blank" rel="noopener" class="mobile-action-btn whatsapp-btn" title="Chat on WhatsApp">
-              <span>💬</span> <span>WhatsApp</span>
+          ${isDnc ? `
+            <div class="dnc-note" role="note">Do not contact: outreach buttons hidden for this lead.</div>` : `
+          ${lead.email ? `
+            <a href="mailto:${escapeHtml(lead.email.split(';')[0].trim())}" class="mobile-action-btn email-btn" title="Send Email">
+              <span>✉️</span> <span>Email</span>
             </a>` : `
-            <button type="button" class="mobile-action-btn disabled-btn" disabled title="No phone available">
-              <span>📞</span> <span>No Phone</span>
-            </button>
-            <button type="button" class="mobile-action-btn disabled-btn" disabled title="No phone for WhatsApp">
-              <span>💬</span> <span>WhatsApp</span>
+            <button type="button" class="mobile-action-btn disabled-btn" disabled title="No email available">
+              <span>✉️</span> <span>No Email</span>
+            </button>`
+          }`}
+          ${lead.website ? `
+            <a href="${escapeHtml(lead.website)}" target="_blank" rel="noopener" class="mobile-action-btn website-btn" title="Visit Website">
+              <span>🌐</span> <span>Website</span>
+            </a>` : `
+            <button type="button" class="mobile-action-btn disabled-btn" disabled title="No website available">
+              <span>🌐</span> <span>No Web</span>
             </button>`
           }
           ${mapsUrl ? `
@@ -1470,28 +1521,20 @@ document.addEventListener("DOMContentLoaded", () => {
               <span>📍</span> <span>No Map</span>
             </button>`
           }
-          ${lead.email ? `
-            <a href="mailto:${escapeHtml(lead.email.split(';')[0].trim())}" class="mobile-action-btn email-btn" title="Send Email">
-              <span>✉️</span> <span>Email</span>
-            </a>` : `
-            <button type="button" class="mobile-action-btn disabled-btn" disabled title="No email available">
-              <span>✉️</span> <span>No Email</span>
-            </button>`
-          }
-          ${lead.website ? `
-            <a href="${escapeHtml(lead.website)}" target="_blank" rel="noopener" class="mobile-action-btn website-btn" title="Visit Website">
-              <span>🌐</span> <span>Website</span>
-            </a>` : `
-            <button type="button" class="mobile-action-btn disabled-btn" disabled title="No website available">
-              <span>🌐</span> <span>No Web</span>
-            </button>`
-          }
           <button type="button" class="mobile-action-btn manage-btn" title="Edit status, notes, tags & owner">
             <span>✏️</span> <span>Manage</span>
           </button>
-          <button type="button" class="mobile-action-btn delete-btn card-delete-btn card-delete-full" title="Delete lead permanently">
-            <span>🗑️</span> <span>Delete Lead</span>
-          </button>
+          ${!isDnc && hasValidPhone ? `
+            <a href="tel:${escapeHtml(firstPhone)}" class="mobile-action-btn call-btn secondary-contact" title="${TRAI_TIP}">
+              <span>📞</span> <span>Call</span>
+            </a>
+            <a href="https://wa.me/${escapeHtml(waDigits)}" target="_blank" rel="noopener" class="mobile-action-btn whatsapp-btn secondary-contact" title="${TRAI_TIP}">
+              <span>💬</span> <span>WhatsApp</span>
+            </a>` : ""
+          }
+        </div>
+        <div class="card-footer-actions">
+          <button type="button" class="card-delete-btn card-delete-link" title="Delete lead permanently (asks to confirm)">Delete lead</button>
         </div>
       `;
 
@@ -1703,10 +1746,10 @@ document.addEventListener("DOMContentLoaded", () => {
       if (waDigits.length === 10) waDigits = "91" + waDigits;
       else if (waDigits.length === 11 && waDigits.startsWith("0")) waDigits = "91" + waDigits.slice(1);
 
-      if (phoneDigits.length >= 7) {
+      if (phoneDigits.length >= 7 && (lead.lead_status || "") !== "Do not contact") {
         workspaceQuickActions.innerHTML += `
-          <a href="tel:${escapeHtml(firstPhone)}" class="mobile-action-btn call-btn">📞 Call</a>
-          <a href="https://wa.me/${escapeHtml(waDigits)}" target="_blank" rel="noopener" class="mobile-action-btn whatsapp-btn">💬 WhatsApp</a>
+          <a href="tel:${escapeHtml(firstPhone)}" class="mobile-action-btn call-btn" title="${TRAI_TIP}">📞 Call</a>
+          <a href="https://wa.me/${escapeHtml(waDigits)}" target="_blank" rel="noopener" class="mobile-action-btn whatsapp-btn" title="${TRAI_TIP}">💬 WhatsApp</a>
         `;
       }
       if (lead.email) {
@@ -2502,6 +2545,10 @@ document.addEventListener("DOMContentLoaded", () => {
         currentSupabaseTable = data.table;
       }
 
+      dbOnline = !!data.connected;
+      if (realtimeSyncText && ["Checking DB…", "DB offline", "DB connected"].includes(realtimeSyncText.textContent)) {
+        setRealtimeSyncStatus(data.connected ? "connected" : "offline");
+      }
       if (data.connected) {
         supabaseStatusBtn.classList.remove("not-configured");
         supabaseStatusBtn.classList.add("connected");
@@ -2551,6 +2598,8 @@ document.addEventListener("DOMContentLoaded", () => {
         if (showToastFeedback) showToast(data.error || "Supabase not connected. Check .env or SQL schema.");
       }
     } catch (err) {
+      dbOnline = false;
+      setRealtimeSyncStatus("offline");
       if (supabaseStatusBtn) {
         supabaseStatusBtn.classList.remove("connected");
         supabaseStatusBtn.classList.add("not-configured");
@@ -3083,7 +3132,7 @@ document.addEventListener("DOMContentLoaded", () => {
           emptyState.classList.add("hidden");
           if (mobileDock) mobileDock.classList.remove("hidden");
 
-          const effectiveView = cachedView || (window.innerWidth <= 768 ? "cards" : "table");
+          const effectiveView = window.innerWidth <= 768 ? "cards" : (cachedView || "table");
           setView(effectiveView);
           renderResults(currentLeads);
 

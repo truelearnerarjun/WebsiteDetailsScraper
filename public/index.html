@@ -35,9 +35,9 @@
         </button>
 
         <!-- Realtime Auto-Sync Status Indicator -->
-        <div id="realtime-sync-badge" class="realtime-sync-badge saved" title="Auto-save status">
+        <div id="realtime-sync-badge" class="realtime-sync-badge checking" title="Checking the database connection" role="status" aria-live="polite">
           <span class="realtime-pulse-dot"></span>
-          <span id="realtime-sync-text">Synced</span>
+          <span id="realtime-sync-text">Checking DB…</span>
         </div>
 
         <button type="button" id="nav-add-lead-btn" class="primary-btn nav-btn-compact" title="Add a place manually">
@@ -85,7 +85,7 @@
               </svg>
               <input 
                 type="text" 
-                id="search-query-input" 
+                id="search-query-input" aria-label="Search for businesses, e.g. dentists in vashi" 
                 class="query-input" 
                 placeholder="Search query (e.g. dentists in vashi)"
                 value=""
@@ -95,10 +95,10 @@
               />
               <button type="button" id="clear-search-btn" class="icon-clear-btn" aria-label="Clear query">✕</button>
             </div>
-            <button type="submit" id="submit-btn" class="primary-btn">
+            <button type="submit" id="submit-btn" class="primary-btn" aria-label="Extract leads">
               <span class="btn-spinner" id="btn-spinner"></span>
               <span id="btn-text">Extract</span>
-              <kbd class="kbd-hint">↵</kbd>
+              <kbd class="kbd-hint" aria-hidden="true">↵</kbd>
             </button>
           </div>
 
@@ -225,7 +225,7 @@
               </div>
             </div>
 
-            <button type="button" id="add-lead-btn" class="secondary-btn" title="Add a new custom lead" style="display: inline-flex; align-items: center; gap: 0.35rem;">
+            <button type="button" id="add-lead-btn" class="secondary-btn hidden" aria-hidden="true" tabindex="-1" title="Add a new custom lead" style="display: inline-flex; align-items: center; gap: 0.35rem;">
               <span>➕</span>
               <span>Add Lead</span>
             </button>
@@ -242,7 +242,7 @@
 
             <input 
               type="text" 
-              id="filter-results-input" 
+              id="filter-results-input" aria-label="Filter current results" 
               class="table-search-input" 
               placeholder="Filter current results..."
             />
@@ -257,7 +257,7 @@
 
             <select id="lead-sort-select" class="table-filter-select" aria-label="Sort leads">
               <option value="rank">Sort: rank</option>
-              <option value="score">Sort: lead score</option>
+              <option value="score">Sort: contact data</option>
               <option value="prospect">Sort: AEO prospect score</option>
               <option value="rating">Sort: rating</option>
             </select>
@@ -282,7 +282,7 @@
               <span>Copy Emails</span>
             </button>
 
-            <button type="button" id="save-supabase-btn" class="secondary-btn" title="Save current leads to Supabase">
+            <button type="button" id="save-supabase-btn" class="secondary-btn hidden" aria-hidden="true" tabindex="-1" title="Save current leads to Supabase">
               <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
                 <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
                 <polyline points="17 8 12 3 7 8"></polyline>
@@ -291,12 +291,12 @@
               <span id="save-supabase-text">Save to Supabase</span>
             </button>
 
-            <button type="button" id="load-supabase-btn" class="secondary-btn" title="Load previously saved leads from Supabase">
+            <button type="button" id="load-supabase-btn" class="secondary-btn" title="Reload this search's saved leads from the database">
               <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
                 <polyline points="22 12 16 12 14 15 10 15 8 12 2 12"></polyline>
                 <path d="M5.45 5.11L2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z"></path>
               </svg>
-              <span>Saved in Supabase</span>
+              <span>Reload from DB</span>
             </button>
 
             <button type="button" id="download-csv-btn" class="primary-action-btn" title="Download clean CSV">
@@ -366,20 +366,20 @@
             <thead>
               <tr>
                 <th style="width: 44px; text-align: center;"><input type="checkbox" id="select-all-leads-cb" title="Select / deselect all filtered leads"></th>
-                <th style="width: 55px; text-align: center;">Rank</th>
-                <th style="width: 65px; text-align: center;">Score</th>
+                <th style="width: 50px; text-align: center;">#</th>
+                <th style="width: 72px; text-align: center;" title="Contact data (0-100): how complete the contact details are">Contact</th>
                 <th style="width: 80px; text-align: center;" title="AEO prospect score (0-100): strong business + weak AI readiness + reachable. Hover a value for the reasons.">Prospect</th>
-                <th style="width: 140px;">Workspace Status</th>
-                <th style="min-width: 200px; max-width: 280px;">Business &amp; Category</th>
-                <th style="width: 120px;">Rating &amp; Reviews</th>
+                <th style="width: 128px;">Status</th>
+                <th style="min-width: 180px; max-width: 280px;">Business</th>
+                <th style="width: 96px;">Rating</th>
                 <th style="min-width: 135px; max-width: 165px;">Phone</th>
                 <th style="min-width: 155px; max-width: 220px;">Email</th>
-                <th style="min-width: 230px; max-width: 320px;">Notes (Auto-saves to Table)</th>
-                <th style="min-width: 130px; max-width: 180px;">Owner &amp; Tags</th>
-                <th style="min-width: 190px; max-width: 300px;">Address</th>
-                <th style="width: 105px;">Hours</th>
-                <th style="width: 125px; text-align: right;">Web / LinkedIn</th>
-                <th style="width: 125px; text-align: center;">Actions</th>
+                <th style="min-width: 150px; max-width: 280px;" title="Notes save automatically">Notes</th>
+                <th class="col-owner" style="min-width: 130px; max-width: 180px;">Owner &amp; Tags</th>
+                <th class="col-address" style="min-width: 190px; max-width: 300px;">Address</th>
+                <th class="col-hours" style="width: 105px;">Hours</th>
+                <th style="width: 96px; text-align: right;">Links</th>
+                <th style="width: 104px; text-align: center;">Actions</th>
               </tr>
             </thead>
             <tbody id="table-body"></tbody>
@@ -728,7 +728,7 @@
             <!-- Hidden custom table name input -->
             <div id="add-lead-new-table-container" class="hidden" style="margin-top: 8px;">
               <div style="display: flex; gap: 8px;">
-                <input type="text" id="add-lead-custom-table-input" class="workspace-text-input" placeholder="Type new table name (e.g. Dentists Delhi)..." />
+                <input type="text" id="add-lead-custom-table-input" aria-label="New table name" class="workspace-text-input" placeholder="Type new table name (e.g. Dentists Delhi)..." />
                 <button type="button" id="btn-cancel-custom-table" class="secondary-btn" style="padding: 0 12px; font-size: 0.78rem; white-space: nowrap;">
                   Choose Existing
                 </button>
