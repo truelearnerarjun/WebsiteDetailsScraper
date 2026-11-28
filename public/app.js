@@ -867,6 +867,287 @@ document.addEventListener("DOMContentLoaded", () => {
       (sub ? `<div class="aeo-mini" title="${escapeHtml(tip)}">${escapeHtml(sub)}</div>` : "");
   }
 
+
+  // ===================== Outreach pipeline: AEO report, email drafts, AEO checks =====================
+  // Everything stays in this app + Supabase: find -> check AEO -> draft email -> send yourself -> mark contacted.
+  const ENGINE_BY_BOT = {
+    "OAI-SearchBot": "ChatGPT", "ChatGPT-User": "ChatGPT", "PerplexityBot": "Perplexity", "Perplexity-User": "Perplexity",
+    "Claude-SearchBot": "Claude", "Claude-User": "Claude", "Googlebot": "Google's AI answers", "Bingbot": "Microsoft Copilot",
+  };
+  const EMAIL_BANNED = ["hope this finds you", "just following up", "checking in", "reaching out", "touching base",
+    "i'd love to", "picture this", "imagine if", "what if i told you", "in today's", "game-changer", "game changer",
+    "revolutionary", "cutting-edge", "quick question", "no pressure", "let me know if you're interested",
+    "right person", "worth a quick", "just wanted to"];
+
+  // "Dr. Chandrashekhar skin and hair transplant clinic" -> "Dr. Chandrashekhar"; "SmileScape dental/best..." -> "SmileScape dental"
+  function shortBizName(lead) {
+    const raw = (lead.business_name || "your business").split(/\s+[|–—:-]\s+|\s*\|\s*|\/|,/)[0].trim();
+    const words = raw.split(/\s+/).filter(Boolean);
+    if (words.length <= 4) return raw || "your business";
+    // Longer names: keep the leading run of capitalised words (the actual name), at most 4.
+    const picked = [];
+    for (const w of words) {
+      if (picked.length >= 4) break;
+      if (picked.length && !/^[A-Z0-9&]/.test(w)) break;
+      picked.push(w);
+    }
+    while (picked.length > 1 && /^(and|&|of|the|in|for|at)$/i.test(picked[picked.length - 1])) picked.pop();
+    return picked.join(" ") || words.slice(0, 3).join(" ");
+  }
+  function searchPhrase(lead) {
+    const kw = (lead.keyword || currentQuery || "").trim().replace(/^(the\s+)?(best|top)\s+/i, "");
+    return kw && kw.toLowerCase() !== "saved places" ? kw : (lead.category || "businesses like yours").toLowerCase();
+  }
+  function joinList(items) {
+    return items.length <= 1 ? (items[0] || "") : items.slice(0, -1).join(", ") + " and " + items[items.length - 1];
+  }
+  function senderInfo() {
+    let name = "", company = "";
+    try { name = localStorage.getItem("aeo_sender_name") || ""; company = localStorage.getItem("aeo_sender_company") || ""; } catch (_) {}
+    return { name, company };
+  }
+
+  // Picks the opening line from the lead's REAL AEO finding. Only states what the check found.
+  function buildEmailDraft(lead) {
+    const issues = `${lead.aeo_top_issue || ""}; ${lead.aeo_issues || ""}`;
+    const biz = shortBizName(lead);
+    const kw = searchPhrase(lead);
+    const checked = !!lead.aeo_checked_at || (lead.aeo_score !== undefined && lead.aeo_score !== null && lead.aeo_score !== "");
+    const reviews = parseInt(String(lead.review_count || "").replace(/\D/g, ""), 10) || 0;
+    const rating = parseFloat(lead.review_rating || "0") || 0;
+    const shortName = biz.toLowerCase().split(/\s+/).slice(0, 2).join(" ");
+    let type, subject, body, note = "";
+
+    const bots = (issues.match(/robots\.txt blocks AI search bots: ([^;]+)/i) || [])[1];
+    if (bots) {
+      const names = bots.split(/,\s*/).map((b) => b.trim()).filter(Boolean);
+      const shown = names.filter((n) => /SearchBot|PerplexityBot|Googlebot/.test(n)).slice(0, 2);
+      const botList = shown.length ? shown : names.slice(0, 2);
+      const engines = [...new Set(botList.map((b) => ENGINE_BY_BOT[b] || b))];
+      type = "bots";
+      subject = `${shortName} and chatgpt`;
+      body = `${biz}'s robots.txt blocks ${joinList(botList)}, the crawler${botList.length > 1 ? "s" : ""} ${joinList(engines)} ${engines.length > 1 ? "use" : "uses"} to read pages before citing them. So when someone asks for the best ${kw}, your own site can't be one of the sources. Want the one page summary of what else the check found?`;
+    } else if (/^No (own )?website/i.test(lead.aeo_top_issue || "")) {
+      const listing = ((lead.aeo_top_issue || "").match(/on ([a-z0-9.-]+)\)/i) || [])[1];
+      type = "no_website";
+      subject = `${shortName} website`;
+      body = `${biz} has ${reviews >= 50 && rating >= 4.3 ? "strong reviews but " : ""}no website of its own${listing ? `, only a ${listing.replace(/\.(com|in)$/, "")} page` : ""}. When someone asks ChatGPT for the best ${kw}, AI tools build the answer from pages they can read. Want a quick look at what that means for ${biz}?`;
+    } else if (/nearly empty without JavaScript|Only \d+ words visible without JavaScript/i.test(issues)) {
+      type = "javascript";
+      subject = `${shortName} without javascript`;
+      body = `With JavaScript turned off, ${biz}'s homepage shows almost no text. Many AI crawlers don't run JavaScript, so when ChatGPT or Perplexity look for the best ${kw}, they see a nearly empty page. Want the one page summary of what the check found?`;
+    } else if (/No Schema\.org structured data|No business identity markup/i.test(issues)) {
+      type = "schema";
+      subject = `${shortName} schema`;
+      body = `${biz}'s homepage has no business markup, so nothing in the code tells AI tools who you are, where you are or what you offer. They work from page text alone when they pick the best ${kw}. Want the one page summary of what else the check found?`;
+    } else if (/form fields have no label/i.test(issues)) {
+      type = "forms";
+      subject = `${shortName} enquiry form`;
+      body = `The form fields on ${biz}'s homepage have no labels. AI browser agents that enquire or book for a customer rely on those labels to know which box is which. Want the one page summary of what else the check found?`;
+    } else {
+      type = "ai_answer";
+      subject = "chatgpt shortlist";
+      body = `When I asked ChatGPT for the best ${kw}, ${biz} wasn't in the answer, but [VERIFY: competitor 1] and [VERIFY: competitor 2] were. Want to see what the check found on your site that could explain it?`;
+      note = checked
+        ? "The site is technically solid, so this email uses the AI answer check. Only send it after you've asked ChatGPT yourself and they really were missing. Fill in the real competitors."
+        : "This lead hasn't had an AEO check yet. Click \"Check AEO\" first for a more specific opening line, or verify this one yourself before sending.";
+    }
+    return { type, subject, body, note };
+  }
+
+  function lintEmailBody(text) {
+    const issues = [];
+    const words = (text.match(/\b[\w'’]+\b/g) || []).length;
+    if (words > 60) issues.push(`too long: ${words} words (max 60)`);
+    if (/[–—]| - /.test(text)) issues.push("dash between words");
+    if (text.includes("!")) issues.push("exclamation mark");
+    const q = (text.match(/\?/g) || []).length;
+    if (q > 1) issues.push(`${q} questions (max 1)`);
+    if (/^\s*(i|we)\b/i.test(text)) issues.push("starts with I/We");
+    const low = text.toLowerCase();
+    EMAIL_BANNED.forEach((b) => { if (low.includes(b)) issues.push(`banned phrase: "${b}"`); });
+    return { words, issues };
+  }
+
+  function closeEmailDraft() {
+    const el = document.getElementById("draft-backdrop");
+    if (el) el.remove();
+  }
+
+  function openEmailDraft(lead) {
+    if ((lead.lead_status || "") === "Do not contact") {
+      showToast(`${lead.business_name || "This lead"} is marked Do not contact. No email drafted.`);
+      return;
+    }
+    closeEmailDraft();
+    const draft = buildEmailDraft(lead);
+    const sender = senderInfo();
+    const to = (lead.email || "").split(";")[0].trim();
+    const greeting = "Hi [First name],";
+    const signature = `${sender.name || "[Your name]"}\n${sender.company || "[Your company]"}`;
+    const full = `${greeting}\n\n${draft.body}\n\n${signature}`;
+
+    const wrap = document.createElement("div");
+    wrap.id = "draft-backdrop";
+    wrap.className = "draft-backdrop";
+    wrap.innerHTML = `
+      <div class="draft-card" role="dialog" aria-modal="true" aria-labelledby="draft-title">
+        <div class="draft-head">
+          <h3 id="draft-title">Draft email: ${escapeHtml(lead.business_name || "")}</h3>
+          <button type="button" class="draft-close" aria-label="Close">✕</button>
+        </div>
+        ${draft.note ? `<div class="draft-note warn">${escapeHtml(draft.note)}</div>` : ""}
+        <div class="draft-row"><span class="draft-label">To</span>${to
+          ? `<span class="draft-to">${escapeHtml(to)}</span>`
+          : `<span class="draft-to muted">No email found${lead.contact_page ? ` · <a href="${escapeHtml(lead.contact_page)}" target="_blank" rel="noopener">contact page</a>` : ""}. Copy the text and use their contact form.</span>`}</div>
+        <div class="draft-grid">
+          <label>Your name<input type="text" id="draft-sender-name" value="${escapeHtml(sender.name)}" placeholder="Your name" autocomplete="name"></label>
+          <label>Your company<input type="text" id="draft-sender-company" value="${escapeHtml(sender.company)}" placeholder="Your company" autocomplete="organization"></label>
+        </div>
+        <label class="draft-block">Subject<input type="text" id="draft-subject" value="${escapeHtml(draft.subject)}"></label>
+        <label class="draft-block">Email<textarea id="draft-body" rows="10">${escapeHtml(full)}</textarea></label>
+        <div class="draft-lint" id="draft-lint" aria-live="polite"></div>
+        <div class="draft-actions">
+          <button type="button" class="secondary-btn" id="draft-copy">Copy email</button>
+          <button type="button" class="secondary-btn" id="draft-mailto" ${to ? "" : "disabled"}>Open in email app</button>
+          <button type="button" class="primary-btn" id="draft-mark">Mark as contacted</button>
+        </div>
+        <p class="draft-foot">Nothing is sent automatically. Review it, replace anything in [brackets], then send it from your own email. Only state what's true.</p>
+      </div>`;
+    document.body.appendChild(wrap);
+
+    const $ = (sel) => wrap.querySelector(sel);
+    const bodyEl = $("#draft-body"), subjEl = $("#draft-subject"), lintEl = $("#draft-lint");
+    const nameEl = $("#draft-sender-name"), compEl = $("#draft-sender-company");
+
+    const coreText = () => {
+      // The message itself, without the greeting line and the 2-line signature, is what gets checked.
+      const lines = bodyEl.value.split("\n");
+      return lines.slice(1, Math.max(1, lines.length - 2)).join("\n").trim();
+    };
+    const refreshLint = () => {
+      const { words, issues } = lintEmailBody(coreText());
+      const placeholders = (bodyEl.value + " " + subjEl.value).match(/\[[^\]]+\]/g) || [];
+      const parts = [];
+      parts.push(issues.length ? `<span class="lint-bad">✗ ${escapeHtml(issues.join(" · "))}</span>` : `<span class="lint-ok">✓ Passes outreach rules</span>`);
+      parts.push(`<span class="muted">${words} words</span>`);
+      if (placeholders.length) parts.push(`<span class="lint-warn">Replace before sending: ${escapeHtml([...new Set(placeholders)].join(", "))}</span>`);
+      lintEl.innerHTML = parts.join(" · ");
+    };
+    const applySender = () => {
+      try { localStorage.setItem("aeo_sender_name", nameEl.value.trim()); localStorage.setItem("aeo_sender_company", compEl.value.trim()); } catch (_) {}
+      const lines = bodyEl.value.split("\n");
+      if (lines.length >= 2) {
+        lines[lines.length - 2] = nameEl.value.trim() || "[Your name]";
+        lines[lines.length - 1] = compEl.value.trim() || "[Your company]";
+        bodyEl.value = lines.join("\n");
+      }
+      refreshLint();
+    };
+    bodyEl.addEventListener("input", refreshLint);
+    subjEl.addEventListener("input", refreshLint);
+    nameEl.addEventListener("input", applySender);
+    compEl.addEventListener("input", applySender);
+    refreshLint();
+
+    $(".draft-close").addEventListener("click", closeEmailDraft);
+    wrap.addEventListener("click", (e) => { if (e.target === wrap) closeEmailDraft(); });
+    wrap.addEventListener("keydown", (e) => { if (e.key === "Escape") closeEmailDraft(); });
+    $("#draft-copy").addEventListener("click", () => {
+      navigator.clipboard.writeText(`Subject: ${subjEl.value}\n\n${bodyEl.value}`).then(() => showToast("Email copied. Paste it into your email app."));
+    });
+    $("#draft-mailto").addEventListener("click", () => {
+      if (!to) return;
+      if (/\[[^\]]+\]/.test(bodyEl.value + subjEl.value)) {
+        showToast("Replace everything in [brackets] first, e.g. [First name].");
+        return;
+      }
+      window.location.href = `mailto:${encodeURIComponent(to)}?subject=${encodeURIComponent(subjEl.value)}&body=${encodeURIComponent(bodyEl.value)}`;
+    });
+    $("#draft-mark").addEventListener("click", async () => {
+      const stamp = new Date().toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" });
+      const note = `Emailed ${stamp}: "${subjEl.value}"`;
+      const notes = lead.notes ? `${lead.notes} | ${note}` : note;
+      closeEmailDraft();
+      await updateLeadWorkspaceField(lead, { lead_status: "Contacted", notes });
+      saveActiveStateToStorage();
+    });
+    setTimeout(() => (to ? subjEl : bodyEl).focus(), 50);
+  }
+
+  async function openAeoReport(lead) {
+    if (!lead.website) {
+      showToast("This lead has no website to audit.");
+      return;
+    }
+    // Open the tab synchronously (inside the click) so popup blockers allow it, then fill it.
+    const win = window.open("", "_blank");
+    if (win) win.document.write("<p style='font-family:system-ui;padding:30px'>Building the AEO report…</p>");
+    showToast(`Building AEO report for ${lead.business_name || lead.website}…`);
+    try {
+      const res = await fetch("/api/aeo/report", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ lead }),
+      });
+      const data = await res.json();
+      if (!res.ok || !data.success) throw new Error(data.error || `HTTP ${res.status}`);
+      const blobUrl = URL.createObjectURL(new Blob([data.html], { type: "text/html" }));
+      if (win) win.location.href = blobUrl; else window.open(blobUrl, "_blank");
+      const changed = String(lead.aeo_score ?? "") !== String(data.fields.aeo_score ?? "");
+      Object.assign(lead, data.fields);
+      saveActiveStateToStorage();
+      renderLeadView();
+      if (changed) {
+        setRealtimeSyncStatus("unsaved");
+        showToast("Report ready. The AEO score was updated: click Save to DB to keep it.");
+      }
+    } catch (e) {
+      if (win) win.close();
+      showToast(`Could not build the report: ${e.message}`);
+    }
+  }
+
+  async function checkAeoForLeads() {
+    const pool = getSelectedOrFilteredLeads();
+    const explicit = selectedLeadKeys.size > 0;
+    const todo = pool.filter((l) => l.website && (explicit || !l.aeo_checked_at)).slice(0, 20);
+    if (!todo.length) {
+      showToast(explicit ? "None of the selected leads has a website." : "Every lead in this view already has an AEO check. Select leads to re-check them.");
+      return;
+    }
+    const btn = document.getElementById("check-aeo-btn");
+    if (btn) { btn.disabled = true; btn.textContent = `Checking ${todo.length}…`; }
+    try {
+      const res = await fetch("/api/aeo/check", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ leads: todo }),
+      });
+      const data = await res.json();
+      if (!res.ok || !data.success) throw new Error(data.error || `HTTP ${res.status}`);
+      const byKey = new Map(data.leads.map((l) => [l.identity_key || l.website, l]));
+      todo.forEach((lead) => {
+        const r = byKey.get(lead.identity_key || lead.website);
+        if (r) {
+          const fields = Object.assign({}, r);
+          delete fields.identity_key;
+          delete fields.website;
+          Object.assign(lead, fields);
+        }
+      });
+      saveActiveStateToStorage();
+      renderLeadView();
+      setRealtimeSyncStatus("unsaved");
+      const left = pool.filter((l) => l.website && !l.aeo_checked_at).length;
+      showToast(`Checked ${todo.length} lead(s)${left ? `; ${left} still unchecked (click again)` : ""}. Click Save to DB to keep the scores.`);
+    } catch (e) {
+      showToast(`AEO check failed: ${e.message}`);
+    } finally {
+      if (btn) { btn.disabled = false; btn.textContent = "Check AEO"; }
+    }
+  }
+
   // The single biggest AEO problem, shown in the row/card so it's visible without hovering
   function aeoIssueHtml(lead) {
     const issue = (lead.aeo_top_issue || "").trim();
@@ -1274,6 +1555,8 @@ document.addEventListener("DOMContentLoaded", () => {
         <!-- Workspace Manage & Delete Actions -->
         <td style="text-align: center;">
           <div class="table-action-group">
+            <button type="button" class="table-icon-btn table-draft-btn" title="Draft outreach email" aria-label="Draft email" ${(lead.lead_status || "") === "Do not contact" ? "disabled" : ""}><span aria-hidden="true">✉️</span></button>
+            <button type="button" class="table-icon-btn table-report-btn" title="Full AEO report + fix files" aria-label="AEO report" ${lead.website ? "" : "disabled"}><span aria-hidden="true">📄</span></button>
             <button type="button" class="secondary-btn table-manage-btn" style="padding: 0.25rem 0.5rem; font-size: 0.75rem;" title="Manage lead details" aria-label="Manage lead details">
               <span aria-hidden="true">✏️</span><span class="manage-label"> Manage</span>
             </button>
@@ -1340,6 +1623,11 @@ document.addEventListener("DOMContentLoaded", () => {
           updateLeadWorkspaceField(lead, { lead_status: e.target.value });
         });
       }
+
+      const draftBtnT = tr.querySelector(".table-draft-btn");
+      if (draftBtnT) draftBtnT.addEventListener("click", () => openEmailDraft(lead));
+      const reportBtnT = tr.querySelector(".table-report-btn");
+      if (reportBtnT) reportBtnT.addEventListener("click", () => openAeoReport(lead));
 
       // Manage button click
       const manageBtn = tr.querySelector(".table-manage-btn");
@@ -1497,14 +1785,13 @@ document.addEventListener("DOMContentLoaded", () => {
         <div class="mobile-action-grid">
           ${isDnc ? `
             <div class="dnc-note" role="note">Do not contact: outreach buttons hidden for this lead.</div>` : `
-          ${lead.email ? `
-            <a href="mailto:${escapeHtml(lead.email.split(';')[0].trim())}" class="mobile-action-btn email-btn" title="Send Email">
-              <span>✉️</span> <span>Email</span>
-            </a>` : `
-            <button type="button" class="mobile-action-btn disabled-btn" disabled title="No email available">
-              <span>✉️</span> <span>No Email</span>
-            </button>`
-          }`}
+          <button type="button" class="mobile-action-btn email-btn card-draft-btn" title="Draft an outreach email from this lead's AEO finding">
+            <span>✉️</span> <span>Draft email</span>
+          </button>`}
+          ${lead.website ? `
+            <button type="button" class="mobile-action-btn card-report-btn" title="Full AEO report + fix files">
+              <span>📄</span> <span>AEO report</span>
+            </button>` : ""}
           ${lead.website ? `
             <a href="${escapeHtml(lead.website)}" target="_blank" rel="noopener" class="mobile-action-btn website-btn" title="Visit Website">
               <span>🌐</span> <span>Website</span>
@@ -1565,6 +1852,11 @@ document.addEventListener("DOMContentLoaded", () => {
       if (notesPrev) {
         notesPrev.addEventListener("click", () => openWorkspaceModal(lead));
       }
+
+      const draftBtnC = card.querySelector(".card-draft-btn");
+      if (draftBtnC) draftBtnC.addEventListener("click", () => openEmailDraft(lead));
+      const reportBtnC = card.querySelector(".card-report-btn");
+      if (reportBtnC) reportBtnC.addEventListener("click", () => openAeoReport(lead));
 
       // Manage button click: opens modal
       const manageBtn = card.querySelector(".manage-btn");
@@ -3081,6 +3373,8 @@ document.addEventListener("DOMContentLoaded", () => {
   }
 
   if (loadSupabaseBtn) loadSupabaseBtn.addEventListener("click", () => loadLeadsFromSupabase(null));
+  const checkAeoBtn = document.getElementById("check-aeo-btn");
+  if (checkAeoBtn) checkAeoBtn.addEventListener("click", checkAeoForLeads);
   if (modalLoadLeadsBtn) modalLoadLeadsBtn.addEventListener("click", () => loadLeadsFromSupabase(null));
 
   const navSavedTablesBtn = document.getElementById("nav-saved-tables-btn");

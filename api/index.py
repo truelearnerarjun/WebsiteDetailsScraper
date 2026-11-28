@@ -892,6 +892,41 @@ def update_lead():
     })
 
 
+AEO_CHECK_MAX = 20  # leads per "Check AEO" click, so one request stays inside serverless time limits
+
+
+@app.route("/api/aeo/check", methods=["POST"])
+def aeo_check_leads():
+    """Run the AEO check + prospect score on leads (e.g. ones saved before the check existed)."""
+    data = request.get_json(silent=True) or {}
+    leads = [l for l in (data.get("leads") or []) if isinstance(l, dict)][:AEO_CHECK_MAX]
+    if not leads:
+        return jsonify({"success": False, "error": "No leads given"}), 400
+    work = [dict(l) for l in leads]
+    enrich_with_aeo(work)
+    fields = ["identity_key", "website", "aeo_score", "aeo_grade", "aeo_top_issue", "aeo_issues", "aeo_checked_at",
+              "prospect_score", "prospect_reason"]
+    return jsonify({"success": True, "count": len(work), "limit": AEO_CHECK_MAX,
+                    "leads": [{k: l.get(k, "") for k in fields} for l in work]})
+
+
+@app.route("/api/aeo/report", methods=["POST"])
+def aeo_report_for_lead():
+    """Full client report (HTML) + fix files for one lead, plus refreshed aeo/prospect fields."""
+    from aeo_check import audit_site, result_to_fields, prospect_score
+    from aeo_report import build_fix_files, render_report
+    lead = (request.get_json(silent=True) or {}).get("lead") or {}
+    if not isinstance(lead, dict) or not (lead.get("website") or "").strip():
+        return jsonify({"success": False, "error": "This lead has no website to audit."}), 400
+    result = audit_site(lead["website"])
+    fix_files = build_fix_files(result, lead)
+    fields = result_to_fields(result)
+    scored = {**lead, **fields}
+    fields["prospect_score"], fields["prospect_reason"] = prospect_score(scored)
+    return jsonify({"success": True, "html": render_report(result, lead, fix_files), "fix_files": fix_files,
+                    "fields": fields, "audited": bool(result.get("ok"))})
+
+
 @app.route("/api/leads/add", methods=["POST"])
 def add_lead():
     """Add a custom/manual lead, format it, compute score, and sync with Supabase if configured."""

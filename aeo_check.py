@@ -1,24 +1,25 @@
 """
-Quick AEO (Agent Engine Optimization) check + prospect score for scraped leads.
+AEO (Agent Engine Optimization) check + prospect score for scraped leads.
 
 For each lead with a website this fetches the homepage, robots.txt, llms.txt and the sitemap,
 and scores 0-100 how well AI answer engines (ChatGPT, Claude, Perplexity, Google AI) and AI agents
-can find, read and use the site. It mirrors the scoring of the full aeo-audit tool, simplified to
-the homepage so it is fast enough to run inside a scrape (also on Vercel).
+can find, read and use the site. This is the app's single AEO engine: the quick check during a scrape,
+the "Check AEO" button and the full client report all use it, so scores always agree.
 
 It identifies itself honestly and does not try to get around a site's bot protection: a site that
 blocks automated access gets no score, just a note.
 
-Then it adds a prospect_score (0-100): how good an AEO sales prospect the business is
+prospect_score (0-100): how good an AEO sales prospect the business is
 = strong business (reviews, rating) + big AEO gap + reachable through its own published channels.
 """
 from __future__ import annotations
 
 import json
 import re
-from concurrent.futures import ThreadPoolExecutor
+import time
+from concurrent.futures import ThreadPoolExecutor, wait, FIRST_COMPLETED
 from datetime import datetime, timezone
-from urllib.parse import urljoin, urlparse
+from urllib.parse import urlparse
 from urllib.robotparser import RobotFileParser
 
 import requests
@@ -27,11 +28,17 @@ from bs4 import BeautifulSoup
 USER_AGENT = "Mozilla/5.0 (compatible; WebsiteDetailsScraper-AEO/1.0; AI readiness check)"
 TIMEOUT = 8
 MAX_WORKERS = 6
+import os
+# Seconds for a whole batch (keeps scrapes inside serverless time limits); unchecked leads can be
+# checked later with "Check AEO". Override with AEO_TIME_BUDGET.
+DEFAULT_TIME_BUDGET = float(os.getenv("AEO_TIME_BUDGET", "25"))
 
 # Bots that decide whether a site can be cited or used in AI answers (weight = points out of 25).
 SEARCH_BOTS = [
-    ("Googlebot", 6), ("OAI-SearchBot", 5), ("PerplexityBot", 3), ("Bingbot", 3),
-    ("Claude-SearchBot", 3), ("ChatGPT-User", 2), ("Claude-User", 2), ("Perplexity-User", 1),
+    ("Googlebot", 6, "Google AI Overviews / AI Mode"), ("OAI-SearchBot", 5, "ChatGPT search"),
+    ("PerplexityBot", 3, "Perplexity"), ("Bingbot", 3, "Microsoft Copilot / Bing"),
+    ("Claude-SearchBot", 3, "Claude search"), ("ChatGPT-User", 2, "ChatGPT fetching on a user's request"),
+    ("Claude-User", 2, "Claude fetching on a user's request"), ("Perplexity-User", 1, "Perplexity fetching on a user's request"),
 ]
 ENTITY_TYPES = {"Organization", "LocalBusiness", "Corporation", "Person", "WebSite", "Store", "Restaurant",
                 "ProfessionalService", "MedicalBusiness", "MedicalClinic", "Physician", "Dentist",
@@ -42,6 +49,14 @@ NOT_OWN_SITE = re.compile(
     r"(^|\.)(facebook|instagram|linkedin|twitter|x|youtube|justdial|practo|lybrate|sulekha|indiamart|"
     r"zomato|swiggy|google|wa|whatsapp|linktr|business\.site)\.(com|in|me|ee|site)$", re.I)
 
+CATEGORIES = [
+    ("access", "AI crawler access", 25, "If AI search bots are blocked, the business can't be cited or recommended."),
+    ("render", "Content visible without JavaScript", 20, "Many AI crawlers don't run JavaScript; they only see the raw HTML."),
+    ("discovery", "Agent discovery files", 15, "llms.txt and sitemaps help AI agents find the right pages."),
+    ("structured", "Structured data & metadata", 15, "Schema.org markup tells machines who the business is and what it offers."),
+    ("operability", "Agent operability", 15, "AI browser agents act through real, labelled buttons and form fields."),
+    ("content", "Answer-ready content", 10, "AI answers quote clear headings and fresh, dated content."),
+]
 AEO_FIELDS = ["aeo_score", "aeo_grade", "aeo_top_issue", "aeo_issues", "aeo_checked_at", "prospect_score", "prospect_reason"]
 
 
@@ -85,58 +100,89 @@ def _has_name(tag) -> bool:
     return bool(tag.find("title"))  # <svg><title>
 
 
-def check_site(website: str) -> dict:
-    """Quick AEO check of one website. Returns the aeo_* fields (score empty when it cannot be checked)."""
-    now = datetime.now(timezone.utc).isoformat(timespec="seconds")
-    out = {"aeo_score": "", "aeo_grade": "", "aeo_top_issue": "", "aeo_issues": "", "aeo_checked_at": now}
+def _is_private_host(host: str) -> bool:
+    """True for localhost / private / link-local (cloud metadata) addresses: never fetch those from the server."""
+    import ipaddress
+    import socket
+    try:
+        infos = socket.getaddrinfo(host, None)
+    except OSError:
+        return False  # unresolvable: the fetch will fail and be reported as unreachable
+    for info in infos:
+        try:
+            ip = ipaddress.ip_address(info[4][0])
+        except ValueError:
+            continue
+        if ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_reserved or ip.is_multicast:
+            return True
+    return False
+
+
+def _grade(total: int) -> str:
+    return "A" if total >= 85 else "B" if total >= 70 else "C" if total >= 55 else "D" if total >= 40 else "F"
+
+
+def _no_score(note: str, kind: str, url: str = "") -> dict:
+    return {"ok": False, "kind": kind, "url": url, "note": note, "score": None, "grade": "", "checks": [], "facts": {},
+            "checked_at": datetime.now(timezone.utc).isoformat(timespec="seconds")}
+
+
+def audit_site(website: str) -> dict:
+    """
+    Full AEO check of one website.
+    Returns {"ok", "kind", "url", "score", "grade", "checks": [...], "facts": {...}, "note", "checked_at"}.
+    kind: "scored" | "no_website" | "listing" | "blocked" | "unreachable" | "not_html" | "invalid".
+    """
     url = (website or "").strip()
     if not url:
-        out["aeo_top_issue"] = "No website"
-        return out
+        return _no_score("No website", "no_website")
     if not re.match(r"^https?://", url, re.I):
         url = "https://" + url
     host = (urlparse(url).hostname or "").lower().removeprefix("www.")
     if not host:
-        out["aeo_top_issue"] = "Invalid website URL"
-        return out
+        return _no_score("Invalid website URL", "invalid", url)
     if NOT_OWN_SITE.search(host):
-        out["aeo_top_issue"] = f"No own website (listing/social page on {host})"
-        return out
+        return _no_score(f"No own website (listing/social page on {host})", "listing", url)
+    if _is_private_host(host):
+        return _no_score("Website points to a private/internal address; not checked", "invalid", url)
 
     session = requests.Session()
     session.headers.update({"User-Agent": USER_AGENT, "Accept": "text/html,application/xhtml+xml,*/*;q=0.8"})
     home = _get(session, url)
     if home is None:
-        out["aeo_top_issue"] = "Website unreachable"
-        return out
+        return _no_score("Website unreachable", "unreachable", url)
     if home.status_code in (401, 403, 429, 503):
-        out["aeo_top_issue"] = f"Site blocks automated access (HTTP {home.status_code}); check manually"
-        return out
+        return _no_score(f"Site blocks automated access (HTTP {home.status_code}); check manually", "blocked", url)
     if home.status_code >= 400 or not _is_html(home):
-        out["aeo_top_issue"] = f"Homepage not usable (HTTP {home.status_code})"
-        return out
+        return _no_score(f"Homepage not usable (HTTP {home.status_code})", "not_html", url)
 
-    origin = f"{urlparse(home.url).scheme}://{urlparse(home.url).netloc}"
+    final = urlparse(home.url)
+    origin = f"{final.scheme}://{final.netloc}"
     soup = BeautifulSoup(home.text, "html.parser")
-    issues: list[tuple[int, str]] = []  # (points lost, message)
-    score = 0.0
+    checks: list[dict] = []
+
+    def add(cat, label, max_pts, pts, detail, fix=""):
+        pts = max(0.0, min(float(max_pts), float(pts)))
+        status = "pass" if pts >= max_pts else ("fail" if pts == 0 else "warn")
+        checks.append({"category": cat, "label": label, "max": max_pts, "points": pts, "status": status,
+                       "detail": detail, "fix": "" if status == "pass" else fix})
 
     # --- AI crawler access (25) ---
     robots_resp = _get(session, origin + "/robots.txt")
     robots_txt = robots_resp.text if robots_resp is not None and robots_resp.ok and not _is_html(robots_resp) else ""
     rp = RobotFileParser()
     rp.parse(robots_txt.splitlines())
-    path = urlparse(home.url).path or "/"
+    path = final.path or "/"
     blocked = []
-    for bot, weight in SEARCH_BOTS:
-        if rp.can_fetch(bot, path):
-            score += weight
-        else:
-            blocked.append((bot, weight))
-    if blocked:
-        issues.append((sum(w for _, w in blocked), f"robots.txt blocks AI search bots: {', '.join(b for b, _ in blocked)}"))
+    for bot, weight, owner in SEARCH_BOTS:
+        allowed = rp.can_fetch(bot, path)
+        if not allowed:
+            blocked.append(bot)
+        add("access", f"{bot} can crawl", weight, weight if allowed else 0,
+            f"{'Allowed' if allowed else 'BLOCKED by robots.txt'} ({owner}).",
+            f"Add to robots.txt:\nUser-agent: {bot}\nAllow: /")
 
-    # --- Structured data & metadata (15), read before scripts are stripped ---
+    # --- Structured data & metadata (15) ---
     types, dates = set(), []
     for tag in soup.find_all("script", type="application/ld+json"):
         try:
@@ -145,123 +191,145 @@ def check_site(website: str) -> dict:
             pass
     for tag in soup.find_all(attrs={"itemtype": True}):
         types.add(str(tag["itemtype"]).rstrip("/").split("/")[-1])
-    if types:
-        score += 4
-    else:
-        issues.append((4, "No Schema.org structured data"))
-    if types & ENTITY_TYPES:
-        score += 4
-    else:
-        issues.append((4, "No business identity markup (Organization/LocalBusiness)"))
-    if types & OFFER_TYPES:
-        score += 2
-    else:
-        issues.append((2, "No markup for services, FAQs or products"))
-    title = (soup.title.get_text(strip=True) if soup.title else "")
-    if 10 <= len(title) <= 70:
-        score += 2
-    else:
-        issues.append((2, "Missing or poorly sized page title"))
-    desc = soup.find("meta", attrs={"name": "description"})
-    if desc and len((desc.get("content") or "").strip()) >= 50:
-        score += 2
-    else:
-        issues.append((2, "Missing meta description"))
+    add("structured", "Schema.org structured data", 4, 4 if types else 0,
+        f"Types found: {', '.join(sorted(types))}." if types else "No Schema.org structured data",
+        "Add JSON-LD structured data to the homepage (a starter is in the fix files).")
+    add("structured", "Business identity markup", 4, 4 if types & ENTITY_TYPES else 0,
+        "Organization/LocalBusiness markup present." if types & ENTITY_TYPES else "No business identity markup (Organization/LocalBusiness)",
+        "Add Organization or LocalBusiness JSON-LD with name, address, phone, opening hours and official profiles.")
+    add("structured", "Services / FAQ / product markup", 2, 2 if types & OFFER_TYPES else 0,
+        ", ".join(sorted(types & OFFER_TYPES)) or "No markup for services, FAQs or products",
+        "Mark up what the business offers: Service, FAQPage, Product/Offer with prices.")
+    title = soup.title.get_text(strip=True) if soup.title else ""
+    add("structured", "Page title", 2, 2 if 10 <= len(title) <= 70 else 0,
+        f'"{title[:80]}"' if title else "Missing or poorly sized page title",
+        "Give the homepage a clear 10-70 character title naming the business and what it does.")
+    desc_tag = soup.find("meta", attrs={"name": "description"})
+    desc = str(desc_tag.get("content") or "").strip() if desc_tag else ""
+    add("structured", "Meta description", 2, 2 if len(desc) >= 50 else 0,
+        f'"{desc[:120]}"' if desc else "Missing meta description",
+        "Write a meta description that says plainly what the business offers and where.")
     html_tag = soup.find("html")
-    if html_tag is not None and html_tag.get("lang") and soup.find("link", rel="canonical"):
-        score += 1
+    lang_canon = bool(html_tag is not None and html_tag.get("lang") and soup.find("link", rel="canonical"))
+    add("structured", "Language & canonical URL", 1, 1 if lang_canon else 0,
+        "Present." if lang_canon else "Missing lang attribute or canonical link",
+        'Set <html lang="en"> and a <link rel="canonical"> on every page.')
 
     # --- Agent operability (15) ---
     semantic = {"a", "button", "input", "select", "textarea", "summary", "label", "option", "details"}
     fake = [t for t in soup.find_all(attrs={"onclick": True}) if t.name not in semantic and not t.get("role")]
-    if not fake:
-        score += 4
-    else:
-        score += 2 if len(fake) <= 3 else 0
-        issues.append((4 if len(fake) > 3 else 2, f"{len(fake)} clickable elements are not real buttons/links"))
+    add("operability", "Clickable elements are real buttons/links", 4, 4 if not fake else (2 if len(fake) <= 3 else 0),
+        f"{len(fake)} clickable elements are not real buttons/links" if fake else "No fake clickable elements.",
+        "Replace <div onclick> with real <button> or <a href> elements.")
     buttons = soup.find_all(["button"]) + soup.find_all(attrs={"role": "button"})
     unnamed = [b for b in buttons if not _has_name(b)]
-    if not unnamed:
-        score += 4
-    else:
-        score += 2 if len(unnamed) <= 3 else 0
-        issues.append((4 if len(unnamed) > 3 else 2, f"{len(unnamed)} buttons have no name for AI agents"))
+    add("operability", "Buttons have names", 4, 4 if not unnamed else (2 if len(unnamed) <= 3 else 0),
+        f"{len(unnamed)} buttons have no name for AI agents" if unnamed else "All buttons have names.",
+        'Give icon-only buttons an aria-label, e.g. aria-label="Book appointment".')
     fields = [f for f in soup.find_all(["input", "select", "textarea"])
               if not (f.name == "input" and (f.get("type") or "text").lower() in {"hidden", "submit", "button", "image", "reset"})]
     labelled_ids = {lab.get("for") for lab in soup.find_all("label") if lab.get("for")}
     unlabeled = [f for f in fields if not (f.get("aria-label") or f.get("aria-labelledby") or f.get("title")
                                            or (f.get("id") and f.get("id") in labelled_ids) or f.find_parent("label"))]
     if not fields or not unlabeled:
-        score += 4
+        add("operability", "Form fields have labels", 4, 4, "All form fields are labelled." if fields else "No form fields on the homepage.")
     else:
-        score += 2 if len(unlabeled) / len(fields) <= 0.25 else 0
-        issues.append((4, f"{len(unlabeled)} of {len(fields)} form fields have no label"))
+        add("operability", "Form fields have labels", 4, 2 if len(unlabeled) / len(fields) <= 0.25 else 0,
+            f"{len(unlabeled)} of {len(fields)} form fields have no label",
+            'Connect every field to a <label for="..."> or add aria-label. A placeholder alone is not a label.')
     imgs = soup.find_all("img")
     no_alt = [i for i in imgs if i.get("alt") is None]
-    if not imgs or len(no_alt) / len(imgs) <= 0.1:
-        score += 3
-    else:
-        issues.append((3, f"{len(no_alt)} of {len(imgs)} images have no alt text"))
+    add("operability", "Images have alt text", 3, 3 if not imgs or len(no_alt) / len(imgs) <= 0.1 else 0,
+        f"{len(no_alt)} of {len(imgs)} images have no alt text" if no_alt else "Images have alt text.",
+        "Add alt text describing each meaningful image.")
 
     # --- Answer-ready content (10) ---
     h1s = soup.find_all("h1")
-    if len(h1s) == 1:
-        score += 4
-    else:
-        issues.append((4, "No single clear H1 heading" if not h1s else f"{len(h1s)} H1 headings"))
-    if len(soup.find_all(["h2", "h3"])) >= 2:
-        score += 3
-    else:
-        issues.append((3, "Little heading structure for AI to quote from"))
-    if dates or soup.find("time", attrs={"datetime": True}) or soup.find("meta", attrs={"property": "article:modified_time"}) \
-            or home.headers.get("last-modified"):
-        score += 3
-    else:
-        issues.append((3, "No freshness signals (update dates)"))
+    add("content", "One clear H1 heading", 4, 4 if len(h1s) == 1 else 0,
+        f'"{h1s[0].get_text(strip=True)[:80]}"' if len(h1s) == 1 else ("No single clear H1 heading" if not h1s else f"{len(h1s)} H1 headings"),
+        "Use exactly one <h1> that states what the business is and where.")
+    h23 = len(soup.find_all(["h2", "h3"]))
+    add("content", "Heading structure", 3, 3 if h23 >= 2 else 0,
+        f"{h23} section headings." if h23 >= 2 else "Little heading structure for AI to quote from",
+        "Break the page into H2/H3 sections (services, prices, location, FAQs).")
+    fresh = bool(dates or soup.find("time", attrs={"datetime": True})
+                 or soup.find("meta", attrs={"property": "article:modified_time"}) or home.headers.get("last-modified"))
+    add("content", "Freshness signals", 3, 3 if fresh else 0,
+        "Update dates found." if fresh else "No freshness signals (update dates)",
+        "Show a 'last updated' date and add dateModified to the JSON-LD; refresh key pages regularly.")
 
     # --- Content visible without JavaScript (20) ---
     app_root = any((n := soup.select_one(sel)) is not None and len(n.get_text(strip=True)) < 20
                    for sel in ("#root", "#__next", "#app", "#__nuxt"))
     for t in soup(["script", "style", "noscript", "template", "svg", "iframe"]):
         t.decompose()
-    body = soup.body or soup
-    words = len(body.get_text(" ", strip=True).split())
+    words = len((soup.body or soup).get_text(" ", strip=True).split())
     if words >= 150:
-        score += 20
+        add("render", "Text visible without JavaScript", 20, 20, f"{words} words visible in the raw HTML.")
     elif words >= 50:
-        score += 10
-        issues.append((10, f"Only {words} words visible without JavaScript"))
+        add("render", "Text visible without JavaScript", 20, 10, f"Only {words} words visible without JavaScript",
+            "Render the main content on the server so AI crawlers can read it.")
     else:
-        issues.append((20, f"Homepage nearly empty without JavaScript ({words} words)" + ("; looks like a JS app shell" if app_root else "")))
+        add("render", "Text visible without JavaScript", 20, 0,
+            f"Homepage nearly empty without JavaScript ({words} words)" + ("; looks like a JS app shell" if app_root else ""),
+            "Render the main content on the server (SSR/prerendering); most AI crawlers don't run JavaScript.")
 
     # --- Agent discovery files (15) ---
     llms = _get(session, origin + "/llms.txt")
-    if llms is not None and llms.ok and not _is_html(llms) and re.search(r"^#\s+\S", llms.text, re.M):
-        score += 6
-    else:
-        issues.append((6, "No llms.txt"))
+    has_llms = bool(llms is not None and llms.ok and not _is_html(llms) and re.search(r"^#\s+\S", llms.text, re.M))
+    add("discovery", "llms.txt", 6, 6 if has_llms else 0, "Found." if has_llms else "No llms.txt",
+        "Publish /llms.txt: a short Markdown index of the key pages (a draft is in the fix files).")
     robots_sitemaps = re.findall(r"(?im)^\s*sitemap:\s*(\S+)", robots_txt)
-    if robots_sitemaps:
-        score += 3
+    add("discovery", "Sitemap listed in robots.txt", 3, 3 if robots_sitemaps else 0,
+        robots_sitemaps[0] if robots_sitemaps else "robots.txt has no Sitemap line",
+        "Add 'Sitemap: https://yoursite/sitemap.xml' to robots.txt.")
     sitemap_ok = False
     for sm in (robots_sitemaps[:1] or [origin + "/sitemap.xml"]):
         r = _get(session, sm)
         if r is not None and r.ok and re.search(r"<(urlset|sitemapindex)[\s>]", r.text, re.I):
             sitemap_ok = True
-    if sitemap_ok:
-        score += 6
-    else:
-        issues.append((6, "No XML sitemap"))
+    add("discovery", "XML sitemap", 6, 6 if sitemap_ok else 0, "Found." if sitemap_ok else "No XML sitemap",
+        "Generate an XML sitemap of all pages.")
 
-    total = int(round(min(score, 100)))
-    issues.sort(key=lambda i: -i[0])
-    out.update({
-        "aeo_score": total,
-        "aeo_grade": "A" if total >= 85 else "B" if total >= 70 else "C" if total >= 55 else "D" if total >= 40 else "F",
-        "aeo_top_issue": issues[0][1] if issues else "",
-        "aeo_issues": "; ".join(msg for _, msg in issues[:4]),
-    })
-    return out
+    total = int(round(min(sum(c["points"] for c in checks), 100)))
+    og_name = soup.find("meta", attrs={"property": "og:site_name"})
+    return {
+        "ok": True, "kind": "scored", "url": home.url, "origin": origin, "score": total, "grade": _grade(total),
+        "checks": checks, "note": "",
+        "facts": {"title": title, "description": desc, "site_name": str(og_name.get("content") or "").strip() if og_name else "",
+                  "blocked_bots": blocked, "schema_types": sorted(types), "words": words, "has_llms": has_llms,
+                  "sitemap": sitemap_ok, "robots_found": bool(robots_txt)},
+        "checked_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+    }
+
+
+def ranked_issues(result: dict) -> list[str]:
+    """Failed/partial check details, biggest point loss first."""
+    failed = [c for c in result.get("checks", []) if c["status"] != "pass"]
+    # Group the 8 bot checks into one issue, as the score loss is what matters.
+    bots = [c for c in failed if c["category"] == "access"]
+    rest = [c for c in failed if c["category"] != "access"]
+    items = [(c["max"] - c["points"], c["detail"]) for c in rest]
+    if bots:
+        items.append((sum(c["max"] - c["points"] for c in bots),
+                      "robots.txt blocks AI search bots: " + ", ".join(c["label"].replace(" can crawl", "") for c in bots)))
+    items.sort(key=lambda x: -x[0])
+    return [d for _, d in items]
+
+
+def result_to_fields(result: dict) -> dict:
+    """The aeo_* lead fields from an audit result."""
+    if not result.get("ok"):
+        return {"aeo_score": "", "aeo_grade": "", "aeo_top_issue": result.get("note", ""), "aeo_issues": "",
+                "aeo_checked_at": result.get("checked_at", "")}
+    issues = ranked_issues(result)
+    return {"aeo_score": result["score"], "aeo_grade": result["grade"], "aeo_top_issue": issues[0] if issues else "",
+            "aeo_issues": "; ".join(issues[:4]), "aeo_checked_at": result["checked_at"]}
+
+
+def check_site(website: str) -> dict:
+    """Quick AEO check of one website: the aeo_* lead fields (score empty when it can't be checked)."""
+    return result_to_fields(audit_site(website))
 
 
 def _int(value) -> int:
@@ -298,7 +366,7 @@ def prospect_score(lead: dict) -> tuple[int, str]:
         gap = 30
         reasons.append("no own website")
     else:
-        gap = 10  # unknown (blocked or unreachable)
+        gap = 10  # unknown (blocked, unreachable or not checked in time)
         if top:
             reasons.append("AEO not checked")
 
@@ -315,18 +383,37 @@ def prospect_score(lead: dict) -> tuple[int, str]:
     return min(100, total), "; ".join(reasons)
 
 
-def enrich_with_aeo(leads: list, max_workers: int = MAX_WORKERS) -> list:
-    """Add aeo_* fields and prospect_score/prospect_reason to every lead (in place) and return the list."""
+def enrich_with_aeo(leads: list, max_workers: int = MAX_WORKERS, time_budget: float = DEFAULT_TIME_BUDGET) -> list:
+    """
+    Add aeo_* fields and prospect_score/prospect_reason to every lead (in place) and return the list.
+    Stops waiting after `time_budget` seconds so a big search can't hang; leads not reached are marked
+    "AEO not checked yet (time limit)" and can be checked later with the "Check AEO" button.
+    """
     if not leads:
         return leads
-    unique_sites = {}
+    sites = list(dict.fromkeys((lead.get("website") or "").strip() for lead in leads))
+    results: dict[str, dict] = {}
+    deadline = time.monotonic() + time_budget
+    pool = ThreadPoolExecutor(max_workers=max_workers)
+    try:
+        futures = {pool.submit(check_site, s): s for s in sites}
+        pending = set(futures)
+        while pending and time.monotonic() < deadline:
+            done, pending = wait(pending, timeout=max(0.1, deadline - time.monotonic()), return_when=FIRST_COMPLETED)
+            for f in done:
+                try:
+                    results[futures[f]] = f.result()
+                except Exception as e:  # one bad site must not break the batch
+                    results[futures[f]] = {"aeo_score": "", "aeo_grade": "", "aeo_top_issue": f"AEO check failed: {e}"[:120],
+                                           "aeo_issues": "", "aeo_checked_at": ""}
+        for f in pending:
+            f.cancel()
+    finally:
+        pool.shutdown(wait=False, cancel_futures=True)
     for lead in leads:
         site = (lead.get("website") or "").strip()
-        unique_sites.setdefault(site, None)
-    with ThreadPoolExecutor(max_workers=max_workers) as pool:
-        results = dict(zip(unique_sites, pool.map(check_site, unique_sites)))
-    for lead in leads:
-        lead.update(results.get((lead.get("website") or "").strip(), {}))
+        lead.update(results.get(site) or {"aeo_score": "", "aeo_grade": "", "aeo_issues": "", "aeo_checked_at": "",
+                                         "aeo_top_issue": "AEO not checked yet (time limit)"})
         lead["prospect_score"], lead["prospect_reason"] = prospect_score(lead)
     return leads
 
