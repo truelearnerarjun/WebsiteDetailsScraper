@@ -1,12 +1,12 @@
 # WebsiteDetailsScraper
 
-A high-performance local business lead scraper & website intelligence extractor. It discovers top local businesses via Google Places (`udm=local`), extracts contact info, reviews, addresses, and crawls their websites in parallel to discover direct doctor/owner names, emails, and contact pages.
+A high-performance local business lead scraper & website intelligence extractor. It discovers top local businesses via the official Google Places API (New), extracts contact info, reviews, addresses, and crawls their websites in parallel to discover direct doctor/owner names, emails, and contact pages.
 
 ---
 
 ## Features
 
-- **Google Places Discovery**: Extracts top-ranked local businesses directly with official ratings, review counts, addresses, phone numbers, and Google Maps directions.
+- **Google Places Discovery**: Uses the official Google Places API (New) Text Search for top-ranked local businesses with ratings, review counts, addresses, phone numbers, websites and Google Maps links. (Replaces the old Google Maps browser scraping, which broke Google's terms and was fragile.)
 - **Top 30 Extraction**: Automatically paginates to extract the top 30 businesses in strict rank order (`#1` to `#30`).
 - **Parallel Deep Website Crawling**: Crawls up to 8 pages per website (Homepage, Contact Us, About Us, Team/Doctors) across multi-threaded workers.
 - **Lead Intelligence**: Extracts contact emails, phone numbers, and owner/doctor candidate names.
@@ -25,11 +25,10 @@ cd WebsiteDetailsScraper
 ### 2. Install dependencies
 ```bash
 pip install -r requirements.txt
-playwright install chromium
 ```
 
 ### 3. Configure Environment Variables
-Copy `.env.example` to `.env` and add your API keys:
+Copy `.env.example` to `.env` and add your API keys. Business discovery needs **Places API (New)** enabled in Google Cloud on `GOOGLE_PLACES_API_KEY` (or on `GOOGLE_API_KEY`). It's billed per request with a monthly free allowance, so check Google's current pricing. Without a key it falls back to web search.
 ```bash
 cp .env.example .env
 ```

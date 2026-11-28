@@ -362,7 +362,7 @@ def search_google_places_api(query: str, max_results: int = 30) -> tuple:
     Search official Google Places API (New) for authentic local business listings.
     Returns (places_list, status_message).
     """
-    api_key = os.getenv("GOOGLE_API_KEY", "").strip() or GOOGLE_API_KEY
+    api_key = os.getenv("GOOGLE_PLACES_API_KEY", "").strip() or os.getenv("GOOGLE_API_KEY", "").strip() or GOOGLE_API_KEY
     if not api_key:
         return [], "NO_API_KEY"
 

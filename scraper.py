@@ -18,6 +18,12 @@ import requests
 from bs4 import BeautifulSoup
 from ddgs import DDGS
 
+try:
+    from dotenv import load_dotenv
+    load_dotenv()
+except ImportError:
+    pass
+
 # Parser selection: 'lxml' is much faster than 'html.parser'
 try:
     import lxml
@@ -624,162 +630,6 @@ def check_search_rank(target_website: str, keyword: str, max_depth: int = SEARCH
         return f"SEARCH_ERR: {str(err)[:25]}"
 
 
-def parse_tbm_map_response(body_text: str) -> list:
-    """
-    Parse Google Maps internal tbm=map JSON/protobuf responses.
-    Authoritatively extracts phone numbers, official websites, ratings, review counts,
-    full addresses, categories, opening hours, and review snippets directly from Google Maps backend stream.
-    """
-    if not body_text:
-        return []
-
-    candidates_raw = []
-    decoder = json.JSONDecoder()
-    pos = 0
-    while pos < len(body_text):
-        while pos < len(body_text) and body_text[pos].isspace():
-            pos += 1
-        if pos >= len(body_text):
-            break
-        try:
-            obj, end_pos = decoder.raw_decode(body_text, idx=pos)
-            if isinstance(obj, dict) and "d" in obj and isinstance(obj["d"], str):
-                candidates_raw.append(obj["d"])
-            pos = end_pos
-        except Exception:
-            p_brace = body_text.find("{", pos + 1)
-            p_bracket = body_text.find("[", pos + 1)
-            if p_brace != -1 and (p_bracket == -1 or p_brace < p_bracket):
-                pos = p_brace
-            elif p_bracket != -1:
-                pos = p_bracket
-            else:
-                break
-
-    if not candidates_raw:
-        candidates_raw = [body_text]
-
-    extracted_items = []
-    seen = set()
-
-    for raw_chunk in candidates_raw:
-        prefix = ")]}'\n"
-        if raw_chunk.startswith(prefix):
-            clean = raw_chunk[len(prefix):]
-        elif ")]}'" in raw_chunk:
-            clean = raw_chunk.split(")]}'", 1)[1].strip()
-        else:
-            clean = raw_chunk
-
-        try:
-            data = json.loads(clean)
-        except Exception:
-            m = re.search(r'\[.*\]', clean, re.DOTALL)
-            if m:
-                try:
-                    data = json.loads(m.group(0))
-                except Exception:
-                    continue
-            else:
-                continue
-
-        candidates_list = []
-        def _find_lists(obj, depth=0):
-            if depth > 5:
-                return
-            if isinstance(obj, list):
-                place_like = [x for x in obj if isinstance(x, list) and len(x) >= 2 and isinstance(x[1], list) and len(x[1]) > 15]
-                if len(place_like) >= 2:
-                    candidates_list.append(place_like)
-                    return
-                for sub in obj:
-                    _find_lists(sub, depth + 1)
-        _find_lists(data)
-        if not candidates_list:
-            continue
-        candidates_list.sort(key=len, reverse=True)
-        raw_places = candidates_list[0]
-
-        for p in raw_places:
-            try:
-                p_data = p[1]
-                name = p_data[11] if len(p_data) > 11 and isinstance(p_data[11], str) else ""
-                if not name or name in seen:
-                    continue
-                seen.add(name)
-
-                category = p_data[13][0] if len(p_data) > 13 and p_data[13] and isinstance(p_data[13], list) else ""
-                rating = str(p_data[4][7]) if len(p_data) > 4 and p_data[4] and len(p_data[4]) > 7 and p_data[4][7] is not None else ""
-                reviews = str(p_data[4][8]) if len(p_data) > 4 and p_data[4] and len(p_data[4]) > 8 and p_data[4][8] is not None else ""
-                address = p_data[39] if len(p_data) > 39 and p_data[39] and isinstance(p_data[39], str) else (p_data[18] if len(p_data) > 18 and isinstance(p_data[18], str) else "")
-                website = p_data[7][0] if len(p_data) > 7 and p_data[7] and len(p_data[7]) > 0 and isinstance(p_data[7][0], str) and p_data[7][0].startswith("http") else ""
-
-                phone = ""
-                if len(p_data) > 178 and p_data[178] and isinstance(p_data[178], list) and len(p_data[178]) > 0:
-                    p_sub = p_data[178][0]
-                    if isinstance(p_sub, list):
-                        phone = p_sub[0] or (p_sub[3] if len(p_sub) > 3 else "")
-
-                if not phone:
-                    def _deep_phone(val):
-                        if isinstance(val, str):
-                            if val.startswith("tel:"):
-                                return val.replace("tel:", "").strip()
-                        elif isinstance(val, list):
-                            for sub in val:
-                                r = _deep_phone(sub)
-                                if r:
-                                    return r
-                        return ""
-                    phone = _deep_phone(p_data)
-
-                cid = p_data[10] if len(p_data) > 10 and isinstance(p_data[10], str) else ""
-
-                # Hours status
-                hours_status = ""
-                try:
-                    if len(p_data) > 34 and p_data[34] and isinstance(p_data[34], list):
-                        for h_item in p_data[34]:
-                            if isinstance(h_item, list):
-                                for str_cand in h_item:
-                                    if isinstance(str_cand, str) and any(k in str_cand.lower() for k in ["open", "closed", "closes"]):
-                                        hours_status = str_cand
-                                        break
-                except Exception:
-                    pass
-
-                # Review snippet
-                snippet = ""
-                try:
-                    if len(p_data) > 142 and p_data[142] and isinstance(p_data[142], list):
-                        sub = p_data[142]
-                        if len(sub) > 1 and isinstance(sub[1], list) and len(sub[1]) > 0:
-                            s_item = sub[1][0]
-                            if isinstance(s_item, list) and len(s_item) > 1 and isinstance(s_item[1], list) and len(s_item[1]) > 0:
-                                s_text = s_item[1][0]
-                                if isinstance(s_text, list) and len(s_text) > 0 and isinstance(s_text[0], str):
-                                    snippet = s_text[0].strip('" ')
-                except Exception:
-                    pass
-
-                extracted_items.append({
-                    "name": name,
-                    "category": category,
-                    "rating": rating,
-                    "reviews": reviews,
-                    "address": address,
-                    "phone": phone,
-                    "website": website,
-                    "cid": cid,
-                    "hours_status": hours_status,
-                    "snippet": snippet,
-                })
-            except Exception:
-                continue
-
-    return extracted_items
-
-
 def find_business_website_ddg(name: str, query: str = "") -> str:
     """Auto-discover official business website if Google Maps omitted it."""
     if not name:
@@ -801,6 +651,88 @@ def find_business_website_ddg(name: str, query: str = "") -> str:
     return ""
 
 
+PLACES_SEARCH_URL = "https://places.googleapis.com/v1/places:searchText"
+PLACES_FIELD_MASK = (
+    "places.displayName,places.formattedAddress,places.rating,"
+    "places.userRatingCount,places.nationalPhoneNumber,places.internationalPhoneNumber,"
+    "places.websiteUri,places.googleMapsUri,places.currentOpeningHours,places.primaryTypeDisplayName,"
+    "nextPageToken"
+)
+
+
+def places_api_key() -> str:
+    """Places API (New) key. GOOGLE_PLACES_API_KEY wins; otherwise GOOGLE_API_KEY (enable "Places API (New)" on it)."""
+    return (os.getenv("GOOGLE_PLACES_API_KEY", "") or os.getenv("GOOGLE_API_KEY", "")).strip()
+
+
+def search_places_official(query: str, max_results: int = 30) -> tuple:
+    """
+    Search the official Google Places API (New) Text Search.
+    Returns (places_list, status). status is "OK", "NO_API_KEY", or an error description.
+    Text Search returns at most 60 results (3 pages of 20).
+    """
+    api_key = places_api_key()
+    if not api_key:
+        return [], "NO_API_KEY"
+
+    headers = {
+        "Content-Type": "application/json",
+        "X-Goog-Api-Key": api_key,
+        "X-Goog-FieldMask": PLACES_FIELD_MASK,
+    }
+    discovered = []
+    page_token = None
+
+    while len(discovered) < max_results:
+        body = {"textQuery": query, "pageSize": min(max_results - len(discovered), 20)}
+        if page_token:
+            body["pageToken"] = page_token
+        try:
+            resp = requests.post(PLACES_SEARCH_URL, headers=headers, json=body, timeout=15)
+        except requests.RequestException as e:
+            return discovered, f"NETWORK_ERROR: {e}"
+        if resp.status_code != 200:
+            try:
+                msg = resp.json().get("error", {}).get("message", "")
+            except ValueError:
+                msg = resp.text[:200]
+            return discovered, f"API_HTTP_{resp.status_code}: {msg}"
+
+        data = resp.json()
+        places = data.get("places", [])
+        if not places:
+            break
+        for p in places:
+            name = (p.get("displayName") or {}).get("text", "")
+            if not name:
+                continue
+            rating = p.get("rating", "")
+            hours = (p.get("currentOpeningHours") or {}).get("openNow")
+            discovered.append({
+                "search_rank": f"#{len(discovered) + 1}",
+                "business_name": name,
+                "category": (p.get("primaryTypeDisplayName") or {}).get("text") or "Local Business",
+                "review_rating": f"{rating:.1f}" if isinstance(rating, (int, float)) else str(rating or ""),
+                "review_count": str(p.get("userRatingCount") or ""),
+                "phone": p.get("nationalPhoneNumber") or p.get("internationalPhoneNumber") or "",
+                "address": p.get("formattedAddress") or "",
+                "hours_status": "Open now" if hours is True else ("Closed" if hours is False else ""),
+                "website": p.get("websiteUri") or "",
+                "linkedin": "",
+                "keyword": query,
+                "review_snippet": "",
+                "google_maps_directions": p.get("googleMapsUri") or "",
+            })
+            if len(discovered) >= max_results:
+                break
+        page_token = data.get("nextPageToken")
+        if not page_token:
+            break
+        time.sleep(1.0)  # the next page token needs a moment to become valid
+
+    return discovered, "OK"
+
+
 def search_google_places(
     keyword: str,
     max_results: int = SEARCH_RANK_DEPTH,
@@ -811,12 +743,10 @@ def search_google_places(
     max_rating: float = 0.0,
 ) -> list:
     """
-    Search Google Places / Google Maps for authentic local business listings.
-    Uses Google Maps feed scrolling and network stream interception (tbm=map) to reliably
-    discover genuine phone numbers, official websites, authentic ratings, and addresses.
+    Find local businesses through the official Google Places API (New).
+    (Replaces the old Google Maps browser scraping, which broke Google's terms and was fragile.)
+    Falls back to web search when no API key is configured.
     """
-    print(f"\n[+] Searching Google Places for: '{keyword}' (targeting {max_results} places)...", flush=True)
-
     query_parts = [keyword]
     if top_rated and not any(k in keyword.lower() for k in ["best", "top rated", "top-rated"]):
         query_parts.append("top rated")
@@ -824,391 +754,37 @@ def search_google_places(
         query_parts.append("open now")
     if distance and distance.lower() not in keyword.lower():
         query_parts.append(distance)
-
     full_query = " ".join(query_parts)
-    print(f"[+] Effective Places Query: '{full_query}'", flush=True)
+    print(f"\n[+] Searching Google Places API for: '{full_query}' (up to {max_results})...", flush=True)
 
-    discovered = []
-    seen_names = set()
-    intercepted_data = {}
-    intercepted_by_clean = {}
+    fetch = max_results if not (min_rating or max_rating) else min(max_results * 2, 60)
+    places, status = search_places_official(full_query, max_results=fetch)
+    if status != "OK":
+        print(f"[!] Places API: {status}", flush=True)
+        if status == "NO_API_KEY":
+            print("[!] Add GOOGLE_PLACES_API_KEY (or enable Places API (New) on GOOGLE_API_KEY) in .env. Using web search instead.", flush=True)
+        if not places:
+            return search_keyword_leads(keyword, max_results=max_results)
 
-    try:
-        from playwright.sync_api import sync_playwright
-    except ImportError:
-        print("[!] Playwright is not installed. Falling back to web search...", flush=True)
-        return search_keyword_leads(keyword, max_results=max_results)
+    if open_now:
+        places = [p for p in places if p.get("hours_status") == "Open now"]
+    if min_rating or max_rating:
+        kept = []
+        for p in places:
+            try:
+                r = float(p.get("review_rating") or "")
+            except ValueError:
+                continue
+            if (min_rating and r < min_rating) or (max_rating and r >= max_rating):
+                continue
+            kept.append(p)
+        places = kept
 
-    try:
-        with _places_lock:
-            with sync_playwright() as p:
-                print("[Places] Launching Chromium...", flush=True)
-                browser = p.chromium.launch(
-                    headless=True,
-                    args=[
-                        "--no-sandbox",
-                        "--disable-gpu",
-                        "--disable-dev-shm-usage",
-                        "--disable-breakpad",
-                    ],
-                )
-                try:
-                    print("[Places] Creating browser context...", flush=True)
-                    context = browser.new_context(
-                        user_agent=USER_AGENT,
-                        viewport={"width": 1440, "height": 900},
-                        locale="en-IN",
-                    )
-                    page = context.new_page()
-
-                    pending_tbm = []
-                    page.on("response", lambda r: pending_tbm.append(r) if "tbm=map" in r.url else None)
-
-                    encoded_kw = urllib.parse.quote(full_query)
-                    maps_url = f"https://www.google.com/maps/search/{encoded_kw}"
-                    print(f"[Places] Navigating to Google Maps: {maps_url} ...", flush=True)
-                    page.goto(maps_url, wait_until="commit", timeout=20000)
-                    print("[Places] Maps page loaded. Waiting for places feed...", flush=True)
-                    try:
-                        page.wait_for_selector('div[role="feed"], div.Nv2PK', timeout=12000)
-                        print("[Places] Feed selector found!", flush=True)
-                    except Exception as feed_err:
-                        print(f"[Places] Feed selector wait exception: {feed_err}, waiting fallback...", flush=True)
-                        page.wait_for_timeout(2500)
-
-                    scroll_attempts = 0
-                    max_scrolls = max(20, (max_results // 2) + 15)
-                    last_cards_count = 0
-                    last_intercepted_count = 0
-                    stuck_count = 0
-
-                    while len(discovered) < max_results and scroll_attempts < max_scrolls:
-                        scroll_attempts += 1
-
-                        # Safely parse pending tbm=map stream responses in main loop
-                        while pending_tbm:
-                            res_item = pending_tbm.pop(0)
-                            try:
-                                body = res_item.text()
-                                parsed = parse_tbm_map_response(body)
-                                for p_item in parsed:
-                                    n = p_item["name"].strip()
-                                    if n and n not in intercepted_data:
-                                        intercepted_data[n] = p_item
-                                        clean_k = re.sub(r"[^a-zA-Z0-9]", "", n).lower()
-                                        intercepted_by_clean[clean_k] = p_item
-                            except Exception:
-                                pass
-
-                        cards_data = page.evaluate("""() => {
-                            const feed = document.querySelector('div[role="feed"]');
-                            if (!feed) return [];
-                            const links = Array.from(feed.querySelectorAll('a[href*="/maps/place/"]'));
-                            const out = [];
-
-                            for (const a of links) {
-                                const card = a.closest('div.Nv2PK') || a.parentElement;
-                                const name = a.getAttribute('aria-label') || a.innerText.trim();
-                                if (!name) continue;
-
-                                // Rating
-                                const ratingEl = card.querySelector('span.MW4etd');
-                                const rating = ratingEl ? ratingEl.innerText.trim() : '';
-
-                                // Review Count
-                                let reviewCount = '';
-                                const revEl = card.querySelector('span.UY7F9, span[aria-label*="reviews"]');
-                                if (revEl) {
-                                    reviewCount = revEl.innerText.replace(/[()]/g, '').trim();
-                                }
-
-                                // Website link
-                                const webEl = card.querySelector('a[data-value="Website"], a[aria-label*="website" i]');
-                                const website = webEl ? (webEl.getAttribute('href') || webEl.href) : '';
-
-                                // Place URL
-                                const placeUrl = a.href || '';
-
-                                // Details text lines
-                                const textLines = Array.from(card.querySelectorAll('div.W4Efsd')).map(el => el.innerText.trim()).filter(Boolean);
-
-                                out.push({
-                                    name,
-                                    rating,
-                                    reviewCount,
-                                    website,
-                                    placeUrl,
-                                    textLines,
-                                });
-                            }
-                            return out;
-                        }""")
-                        print(f"[Places Scroll #{scroll_attempts}] Extracted {len(cards_data)} DOM cards, intercepted {len(intercepted_data)} raw places (total discovered: {len(discovered)})", flush=True)
-
-                        for item in cards_data:
-                            name = item["name"].strip()
-                            if not name or name in seen_names:
-                                continue
-
-                            rating = item.get("rating", "")
-                            review_count = item.get("reviewCount", "")
-                            website = item.get("website", "")
-                            place_url = item.get("placeUrl", "")
-                            text_lines = item.get("textLines", [])
-
-                            # Match against intercepted tbm=map stream data
-                            clean_name_key = re.sub(r"[^a-zA-Z0-9]", "", name).lower()
-                            tbm_info = intercepted_data.get(name) or intercepted_by_clean.get(clean_name_key)
-                            if not tbm_info:
-                                for k_clean, v in intercepted_by_clean.items():
-                                    if len(k_clean) >= 6 and (k_clean in clean_name_key or clean_name_key in k_clean):
-                                        tbm_info = v
-                                        break
-
-                            category = ""
-                            address = ""
-                            phone = ""
-                            hours_status = ""
-                            snippet = ""
-
-                            if tbm_info:
-                                if not phone and tbm_info.get("phone"):
-                                    phone = tbm_info["phone"]
-                                if not website and tbm_info.get("website"):
-                                    website = tbm_info["website"]
-                                if not rating and tbm_info.get("rating"):
-                                    rating = tbm_info["rating"]
-                                if not review_count and tbm_info.get("reviews"):
-                                    review_count = tbm_info["reviews"]
-                                if tbm_info.get("address"):
-                                    address = tbm_info["address"]
-                                if tbm_info.get("category"):
-                                    category = tbm_info["category"]
-                                if tbm_info.get("snippet"):
-                                    snippet = tbm_info["snippet"]
-                                if tbm_info.get("hours_status"):
-                                    hours_status = tbm_info["hours_status"]
-
-                            for raw_line in text_lines:
-                                sublines = raw_line.replace("\u202f", " ").replace("\xa0", " ").replace("\ufeff", "").split("\n")
-                                for subline in sublines:
-                                    sub_parts = [p.strip() for p in subline.split("·") if p.strip()]
-                                    for idx_p, part in enumerate(sub_parts):
-                                        part_clean = re.sub(r"[\ue000-\uf8ff]", "", part).strip()
-                                        if not part_clean:
-                                            continue
-
-                                        # 1. Phone number check from card
-                                        digits_only = re.sub(r"\D", "", part_clean)
-                                        is_phone = (
-                                            (len(digits_only) == 10 and digits_only[0] in "6789") or
-                                            (len(digits_only) == 11 and digits_only.startswith("0") and digits_only[1] in "123456789") or
-                                            (len(digits_only) == 12 and digits_only.startswith("91") and digits_only[2] in "6789") or
-                                            (len(digits_only) in (10, 11) and digits_only.startswith("022")) or
-                                            (len(digits_only) >= 10 and bool(PHONE_CLEAN_REGEX.search(part_clean)))
-                                        )
-                                        if is_phone:
-                                            if not phone:
-                                                phone = part_clean
-                                            continue
-
-                                        # 2. Hours status check
-                                        if any(k in part_clean.lower() for k in ["open", "closed", "closes", "open 24 hours"]):
-                                            if not hours_status:
-                                                hours_status = re.sub(r"\s+", " ", part_clean).strip()
-                                            elif part_clean.lower() not in hours_status.lower():
-                                                hours_status = f"{hours_status} · {re.sub(r'\s+', ' ', part_clean).strip()}"
-                                            continue
-
-                                        # 3. Category check
-                                        if not category and idx_p == 0 and len(part_clean) < 45 and not any(c.isdigit() for c in part_clean) and not any(k in part_clean.lower() for k in ["road", "marg", "near", "opp", "floor", "street", "sector", "plot", "bldg", "complex", "society"]):
-                                            category = re.sub(r"\s+", " ", part_clean).strip()
-                                            continue
-
-                                        # 4. Address keywords check
-                                        if any(k in part_clean.lower() for k in ["road", "marg", "sector", "shop no", "plot", "building", "complex", "society", "nagar", "station", "opp", "near", "floor", "gala", "lane", "street", "bldg", "ave", "block", "bazaar", "west", "east", "mumbai", "navi mumbai"]):
-                                            if not address or len(part_clean) > len(address):
-                                                address = re.sub(r"\s+", " ", part_clean).strip()
-                                            continue
-
-                                        # 5. Review snippet
-                                        if part_clean.startswith('"') or any(k in part_clean.lower() for k in ["patisserie", "specialist", "bakery", "delicious", "service", "experienced", "caring", "authentic", "friendly", "recommend"]):
-                                            if not snippet:
-                                                snippet = re.sub(r"\s+", " ", part_clean).strip()
-                                            continue
-
-                                        # 6. Fallback address / snippet
-                                        if not address and len(part_clean) > 15 and not any(k in part_clean.lower() for k in ["delivery", "dine-in", "takeaway", "curbside"]):
-                                            address = re.sub(r"\s+", " ", part_clean).strip()
-
-                            address = re.sub(r"\s+", " ", address).strip()
-
-                            if min_rating > 0.0 and rating:
-                                try:
-                                    if float(rating) < min_rating:
-                                        continue
-                                except ValueError:
-                                    pass
-
-                            if max_rating > 0.0 and rating:
-                                try:
-                                    if float(rating) >= max_rating:
-                                        continue
-                                except ValueError:
-                                    pass
-
-                            seen_names.add(name)
-
-                            cid_match = re.search(r"!1s(0x[0-9a-fA-F]+:0x[0-9a-fA-F]+)", place_url)
-                            cid = cid_match.group(1) if cid_match else (tbm_info.get("cid", "") if tbm_info else "")
-                            dest = f"{address}, {name}" if address else name
-                            if cid:
-                                maps_dir = f"https://www.google.com/maps/dir//{urllib.parse.quote(dest)}/data=!4m6!4m5!1m1!4e2!1m2!1m1!{cid}?sa=X&ved=1t:57443&ictx=111"
-                            else:
-                                maps_dir = f"https://www.google.com/maps/dir//{urllib.parse.quote(dest)}"
-
-                            rank_num = len(discovered) + 1
-                            discovered.append({
-                                "search_rank": f"#{rank_num}",
-                                "business_name": name,
-                                "category": category or "Local Business",
-                                "review_rating": rating,
-                                "review_count": review_count,
-                                "phone": phone,
-                                "address": address,
-                                "hours_status": hours_status,
-                                "website": website,
-                                "linkedin": "",
-                                "keyword": keyword,
-                                "review_snippet": snippet,
-                                "contact_page": "",
-                                "about_page": "",
-                                "team_page": "",
-                                "owner_name_candidates": "",
-                                "email": "",
-                                "google_maps_directions": maps_dir,
-                                "pages_checked": 0,
-                                "status": "places_only",
-                            })
-
-                            if len(discovered) >= max_results:
-                                break
-
-                        if len(discovered) >= max_results:
-                            break
-
-                        # Scroll feed down using DOM scrollIntoView and real mouse wheel events
-                        page.evaluate("""() => {
-                            const feed = document.querySelector('div[role="feed"]');
-                            if (feed) {
-                                feed.scrollTop = feed.scrollHeight;
-                                const cards = feed.querySelectorAll('div.Nv2PK');
-                                if (cards.length > 0) {
-                                    cards[cards.length - 1].scrollIntoView({ behavior: 'smooth', block: 'end' });
-                                }
-                            }
-                        }""")
-
-                        # Dispatch real mouse wheel gesture on Google Maps feed container to trigger pagination past 60 items
-                        feed_elem = page.query_selector('div[role="feed"]')
-                        if feed_elem:
-                            box = feed_elem.bounding_box()
-                            if box:
-                                page.mouse.move(box["x"] + box["width"] / 2, box["y"] + box["height"] - 50)
-                                page.mouse.wheel(0, 4500)
-
-                        # Progressive wait: allow extra time when nearing higher pagination batches
-                        wait_ms = 2400 if (stuck_count > 0 or len(discovered) >= 50) else 1800
-                        page.wait_for_timeout(wait_ms)
-
-                        # Detect if Google Maps reached the end of all results
-                        has_reached_end = page.evaluate("""() => {
-                            const el = Array.from(document.querySelectorAll('span, p, div')).find(e => e.innerText && e.innerText.includes("reached the end"));
-                            return Boolean(el);
-                        }""")
-                        if has_reached_end and len(discovered) >= max_results:
-                            break
-
-                        if len(cards_data) == last_cards_count and len(intercepted_data) == last_intercepted_count:
-                            stuck_count += 1
-                            if has_reached_end and stuck_count >= 2:
-                                print(f"[Places] Reached end of Google Maps results ({len(discovered)} places).", flush=True)
-                                break
-                            if stuck_count >= 8:
-                                break
-                        else:
-                            stuck_count = 0
-
-                        last_cards_count = len(cards_data)
-                        last_intercepted_count = len(intercepted_data)
-
-                    # Supplement from intercepted network stream if DOM had fewer cards than requested
-                    if len(discovered) < max_results:
-                        for n_cand, tbm_item in intercepted_data.items():
-                            if n_cand in seen_names:
-                                continue
-                            clean_c = re.sub(r"[^a-zA-Z0-9]", "", n_cand).lower()
-                            if any(clean_c == re.sub(r"[^a-zA-Z0-9]", "", s).lower() for s in seen_names):
-                                continue
-
-                            r_val = tbm_item.get("rating", "")
-                            if min_rating > 0.0 and r_val:
-                                try:
-                                    if float(r_val) < min_rating:
-                                        continue
-                                except ValueError:
-                                    pass
-                            if max_rating > 0.0 and r_val:
-                                try:
-                                    if float(r_val) >= max_rating:
-                                        continue
-                                except ValueError:
-                                    pass
-
-                            seen_names.add(n_cand)
-                            dest = f"{tbm_item.get('address', '')}, {n_cand}" if tbm_item.get("address") else n_cand
-                            cid_val = tbm_item.get("cid", "")
-                            if cid_val:
-                                maps_dir = f"https://www.google.com/maps/dir//{urllib.parse.quote(dest)}/data=!4m6!4m5!1m1!4e2!1m2!1m1!{cid_val}?sa=X&ved=1t:57443&ictx=111"
-                            else:
-                                maps_dir = f"https://www.google.com/maps/dir//{urllib.parse.quote(dest)}"
-
-                            rank_num = len(discovered) + 1
-                            discovered.append({
-                                "search_rank": f"#{rank_num}",
-                                "business_name": n_cand,
-                                "category": tbm_item.get("category") or "Local Business",
-                                "review_rating": r_val,
-                                "review_count": tbm_item.get("reviews", ""),
-                                "phone": tbm_item.get("phone", ""),
-                                "address": tbm_item.get("address", ""),
-                                "hours_status": tbm_item.get("hours_status", ""),
-                                "website": tbm_item.get("website", ""),
-                                "keyword": keyword,
-                                "review_snippet": tbm_item.get("snippet", ""),
-                                "contact_page": "",
-                                "about_page": "",
-                                "team_page": "",
-                                "owner_name_candidates": "",
-                                "email": "",
-                                "google_maps_directions": maps_dir,
-                                "pages_checked": 0,
-                                "status": "places_only",
-                            })
-                            if len(discovered) >= max_results:
-                                break
-
-                finally:
-                    try:
-                        browser.close()
-                    except Exception:
-                        pass
-    except Exception as e:
-        print(f"[!] Error during Google Places search: {e}", flush=True)
-
-    print(f"[+] Discovered {len(discovered)} Google Places entries for '{keyword}'.\n", flush=True)
-    return discovered
-
+    places = places[:max_results]
+    for i, p in enumerate(places, 1):
+        p["search_rank"] = f"#{i}"
+    print(f"[+] Places API returned {len(places)} businesses.", flush=True)
+    return places
 
 
 def search_keyword_leads(keyword: str, max_results: int = SEARCH_RANK_DEPTH) -> list:
