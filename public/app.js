@@ -881,7 +881,8 @@ document.addEventListener("DOMContentLoaded", () => {
 
   // "Dr. Chandrashekhar skin and hair transplant clinic" -> "Dr. Chandrashekhar"; "SmileScape dental/best..." -> "SmileScape dental"
   function shortBizName(lead) {
-    const raw = (lead.business_name || "your business").split(/\s+[|–—:-]\s+|\s*\|\s*|\/|,/)[0].trim();
+    // Cut at separators: " | ", " - ", " -Best", "(", "/", ","  e.g. "Shree Real Estate(Showrooms" -> "Shree Real Estate"
+    const raw = (lead.business_name || "your business").split(/\s+[|–—:-]\s+|\s*\|\s*|\s[-–—](?=\S)|\s*\(|\/|,/)[0].trim();
     const words = raw.split(/\s+/).filter(Boolean);
     if (words.length <= 4) return raw || "your business";
     // Longer names: keep the leading run of capitalised words (the actual name), at most 4.
@@ -895,8 +896,17 @@ document.addEventListener("DOMContentLoaded", () => {
     return picked.join(" ") || words.slice(0, 3).join(" ");
   }
   function searchPhrase(lead) {
-    const kw = (lead.keyword || currentQuery || "").trim().replace(/^(the\s+)?(best|top)\s+/i, "");
-    return kw && kw.toLowerCase() !== "saved places" ? kw : (lead.category || "businesses like yours").toLowerCase();
+    const kw = (lead.keyword || currentQuery || "").trim().replace(/^(the\s+)?(best|top)\s+/i, "").toLowerCase();
+    return kw && kw !== "saved places" ? kw : (lead.category || "businesses like yours").toLowerCase();
+  }
+  // "instagram.com" -> "an Instagram", "facebook.com" -> "a Facebook", "justdial.com" -> "a Justdial"
+  function listingLabel(host) {
+    const known = { facebook: "Facebook", instagram: "Instagram", linkedin: "LinkedIn", youtube: "YouTube", justdial: "Justdial",
+      practo: "Practo", lybrate: "Lybrate", sulekha: "Sulekha", indiamart: "IndiaMART", zomato: "Zomato", swiggy: "Swiggy",
+      google: "Google", business: "Google Business Profile", linktr: "Linktree", x: "X", twitter: "X" };
+    const key = String(host).toLowerCase().replace(/^www\./, "").replace(/\.(com|in|me|ee|site)$/, "");
+    const name = known[key] || key.charAt(0).toUpperCase() + key.slice(1);
+    return (/^[AEIOU]/i.test(name) ? "an " : "a ") + name;
   }
   function joinList(items) {
     return items.length <= 1 ? (items[0] || "") : items.slice(0, -1).join(", ") + " and " + items[items.length - 1];
@@ -931,7 +941,7 @@ document.addEventListener("DOMContentLoaded", () => {
       const listing = ((lead.aeo_top_issue || "").match(/on ([a-z0-9.-]+)\)/i) || [])[1];
       type = "no_website";
       subject = `${shortName} website`;
-      body = `${biz} has ${reviews >= 50 && rating >= 4.3 ? "strong reviews but " : ""}no website of its own${listing ? `, only a ${listing.replace(/\.(com|in)$/, "")} page` : ""}. When someone asks ChatGPT for the best ${kw}, AI tools build the answer from pages they can read. Want a quick look at what that means for ${biz}?`;
+      body = `${biz} has ${reviews >= 50 && rating >= 4.3 ? "strong reviews but " : ""}no website of its own${listing ? `, only ${listingLabel(listing)} page` : ""}. When someone asks ChatGPT for the best ${kw}, AI tools build the answer from pages they can read. Want a quick look at what that means for ${biz}?`;
     } else if (/nearly empty without JavaScript|Only \d+ words visible without JavaScript/i.test(issues)) {
       type = "javascript";
       subject = `${shortName} without javascript`;
